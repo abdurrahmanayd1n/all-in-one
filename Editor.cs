@@ -1327,15 +1327,19 @@ class Editor
             string failure = null;
             try
             {
-                outcome = !Many ? job(paths[0], 0) : Images.Batch(paths, job,
-                    i => Window.Dispatcher.BeginInvoke((Action)(() => button.Content = Lang.T("Kaydediliyor ") + (i + 1) + "/" + paths.Length + "…")),
-                    () => stopped = closed);
-                if (bundle != null)
+                outcome = Job.Run(Lang.T("Kaydetme"), paths.Length, () =>
                 {
-                    // Closing the window cancels: half an archive is not kept.
-                    if (stopped) outcome = null;
-                    else bundle.Finish(outcome);
-                }
+                    var made = !Many ? job(paths[0], 0) : Images.Batch(paths, job,
+                        i => Window.Dispatcher.BeginInvoke((Action)(() => button.Content = Lang.T("Kaydediliyor ") + (i + 1) + "/" + paths.Length + "…")),
+                        () => stopped = closed, Images.AtOnce);
+                    if (bundle != null)
+                    {
+                        // Closing the window cancels: half an archive is not kept.
+                        if (stopped) return null;
+                        bundle.Finish(made);
+                    }
+                    return made;
+                }, () => closed);
             }
             catch (Exception e)
             {

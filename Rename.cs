@@ -137,7 +137,8 @@ class RenameWindow
     const int Shown = 500; // rows in the preview; all files are renamed
     public readonly Window Window = Assets.Window("Editor.xaml");
     string[] files; // as they are called now
-    List<RenameItem> plan = new List<RenameItem>(), last; // last: what "undo" reverses
+    List<RenameItem> plan = new List<RenameItem>();
+    Job last; // what "undo" reverses
     LetterCase letters;
     bool byDate;
 
@@ -184,7 +185,7 @@ class RenameWindow
         apply.Click += (s, e) => Rename();
         var undo = Get<Button>("Extra");
         undo.Content = Lang.T("Geri al");
-        undo.Click += (s, e) => Undo();
+        undo.Click += (s, e) => { if (last != null) last.Undo(); };
         Get<Button>("Cancel").Content = Lang.T("Kapat");
         Get<Button>("Cancel").Click += (s, e) => Window.Close();
         Preview();
@@ -285,27 +286,30 @@ class RenameWindow
             Say(e.Message, true);
             return;
         }
-        last = changes;
         var renamed = changes.ToDictionary(c => c.From, c => c.To);
         files = files.Select(f => renamed.ContainsKey(f) ? renamed[f] : f).ToArray();
         // Applying the same pattern again to the new names is rarely meant: wait for a change.
         Done(changes, changes.Count + Lang.T(" dosya yeniden adlandırıldı."));
         Get<Button>("Extra").Visibility = Visibility.Visible;
         Get<Button>("Extra").IsEnabled = true;
-        Images.Notify(new Outcome { File = changes[0].To, Text = changes.Count + Lang.T(" dosya yeniden adlandırıldı") });
+        var outcome = new Outcome { File = changes[0].To, Text = changes.Count + Lang.T(" dosya yeniden adlandırıldı") };
+        // The same undo is offered by the button here, the card on the screen and the tray icon.
+        var back = Renamer.Reversed(changes);
+        var job = Job.Begin(Lang.T("Yeniden adlandırma"), changes.Count);
+        job.OnUndo(() => Renamer.Apply(back));
+        job.Reverted = problem => Window.Dispatcher.BeginInvoke((Action)(() => Restored(back, problem)));
+        last = job;
+        job.End(outcome);
+        Images.Notify(outcome);
     }
 
-    void Undo()
+    void Restored(List<RenameItem> back, string problem)
     {
-        if (last == null) return;
-        var back = Renamer.Reversed(last);
-        try { Renamer.Apply(back); }
-        catch (Exception e)
+        if (problem != null)
         {
-            Say(e.Message, true);
+            Say(problem, true);
             return;
         }
-        last = null;
         var renamed = back.ToDictionary(c => c.From, c => c.To);
         files = files.Select(f => renamed.ContainsKey(f) ? renamed[f] : f).ToArray();
         Done(back, Lang.T("Eski adlar geri getirildi."));

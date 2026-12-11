@@ -129,7 +129,9 @@ static class Folders
             Collect(item, unique, entries, problems);
         }
         long total = Math.Max(1, entries.Sum(e => e.Bytes)), done = 0;
-        int added = 0;
+        int added = 0, left = 0; // left: not added because the job was finished early
+        var job = Job.Current;
+        if (job != null) job.Total = Math.Max(1, entries.Count(e => e.Source != null));
         string target;
         var stream = Images.CreateFree(Path.GetDirectoryName(items[0]), name, ".zip", out target);
         bool complete = false;
@@ -140,7 +142,13 @@ static class Folders
                 var buffer = new byte[1 << 20];
                 foreach (var entry in entries)
                 {
+                    Job.Check();
                     if (cancelled()) throw new OperationCanceledException();
+                    if (job != null && job.Finishing)
+                    {
+                        left = entries.SkipWhile(e => e != entry).Count(e => e.Source != null);
+                        break;
+                    }
                     if (entry.Source == null) { zip.CreateEntry(entry.Name); continue; }
                     // The new archive lies inside one of the selected folders.
                     if (string.Equals(entry.Source, target, StringComparison.OrdinalIgnoreCase)) continue;
@@ -158,13 +166,16 @@ static class Folders
                             int read;
                             while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
                             {
+                                Job.Check();
                                 if (cancelled()) throw new OperationCanceledException();
                                 into.Write(buffer, 0, read);
                                 done += read;
+                                if (job != null) job.Measure((double)done / total);
                                 progress(Math.Min(1, (double)done / total));
                             }
                         }
                         added++;
+                        if (job != null) job.Step();
                     }
                 }
             }
@@ -175,8 +186,10 @@ static class Folders
             stream.Dispose();
             if (!complete) File.Delete(target);
         }
+        Job.Wrote(target);
         long size = new FileInfo(target).Length;
         string text = Path.GetFileName(target) + "\n" + added + Lang.T(" dosya · ") + Images.Size(size);
+        if (left > 0) text += " · " + left + Lang.T(" dosya eklenmeden bitirildi");
         if (problems.Count > 0)
         {
             text += " · " + problems.Count + Lang.T(" öğe eklenemedi");
@@ -306,7 +319,7 @@ class ZipWindow
             int shown = -1;
             try
             {
-                outcome = Folders.Zip(items, name, chosen, p =>
+                outcome = Job.Run(Lang.T("ZIP yapma"), 1, () => Folders.Zip(items, name, chosen, p =>
                 {
                     int percent = (int)(p * 100);
                     if (percent == shown) return;
@@ -317,7 +330,7 @@ class ZipWindow
                         bar.Value = p;
                         Say("Status", Lang.Percent(percent));
                     }));
-                }, () => cancel, problems);
+                }, () => cancel, problems), () => cancel);
             }
             catch (OperationCanceledException) { }
             catch (Exception e)

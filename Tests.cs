@@ -41,6 +41,8 @@ static class Tests
             Note("ses"); Sounds(dir);
             Note("dosya araclari"); FileTools(dir);
             Note("ingilizce"); InEnglish(dir);
+            Note("hiz"); Parallels(dir);
+            Note("geri alma"); Jobs(dir);
             Note("bitti");
         }
         catch (Exception e) { Expect(false, e.ToString()); }
@@ -283,6 +285,256 @@ static class Tests
             && sum.Matches("MD5: 900150983cd24fb0d6963f7d28e17f72") == "MD5" && sum.Matches("900150983cd24fb0") == null
             && sum.Matches("") == null, "dogrulama kodu");
         new ChecksumWindow(new[] { abc }).Sheet.Window.Close();
+    }
+
+    // A job can be paused, resumed, finished early and undone, and an undo leaves the folder as it was.
+    static void Jobs(string dir)
+    {
+        string folder = Path.Combine(dir, "is"), inner = Path.Combine(folder, "ic");
+        Directory.CreateDirectory(inner);
+        var files = Enumerable.Range(0, 6).Select(i => Path.Combine(folder, "r" + i + ".png")).ToArray();
+        for (int i = 0; i < files.Length; i++)
+            using (var drawn = new Bitmap(120 + i, 80)) drawn.Save(files[i], System.Drawing.Imaging.ImageFormat.Png);
+        for (int i = 0; i < 3; i++) File.WriteAllText(Path.Combine(inner, i + ".txt"), new string('a', 5000 + i));
+        Func<string> listing = () => string.Join("|", Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.Ordinal).Select(p => p + (File.Exists(p) ? " " + new FileInfo(p).Length : "")));
+        string before = listing();
+        Func<int> made = () => Directory.GetFiles(folder, "*.jpg").Length;
+        Func<string, int, Outcome> convert = (f, i) => Images.ConvertTo(f, ".jpg", () => true);
+        Action<Job> wait = j =>
+        {
+            for (int i = 0; i < 500 && (j.State == JobState.Running || j.State == JobState.Undoing); i++)
+                System.Threading.Thread.Sleep(20);
+        };
+        Job seen = null;
+        var shown = Job.Show;
+        Job.Show = j => seen = j;
+        try
+        {
+            // Paused at the first file nothing is written; resumed it all gets done; undone afterwards.
+            Outcome report = null;
+            using (var paused = new System.Threading.ManualResetEvent(false))
+            {
+                var worker = new System.Threading.Thread(() => report = Job.Run("deneme", 6, () => Images.Batch(files, (f, i) =>
+                {
+                    if (i == 0) { Job.Current.Pause(); paused.Set(); }
+                    return convert(f, i);
+                }, null, null)));
+                worker.SetApartmentState(System.Threading.ApartmentState.STA);
+                worker.Start();
+                paused.WaitOne(5000);
+                System.Threading.Thread.Sleep(400);
+                Expect(seen.State == JobState.Running && seen.Paused && seen.Done == 0 && made() == 0, "duraklat");
+                var card = new HudCard(seen);
+                card.Refresh();
+                Expect(Buttons(card) == "Devam et,Bitir,Geri al", "kart duraklatilmis: " + Buttons(card));
+                seen.Resume();
+                card.Refresh();
+                Expect(worker.Join(30000) && report.Saved == 6 && made() == 6, "devam");
+                card.Refresh();
+                Expect(seen.State == JobState.Done && seen.Fraction == 1 && seen.Bytes > 0 && Job.Undoable()[0] == seen
+                    && Buttons(card) == "Klasörde göster,Geri al,Kapat" && !card.Expired, "bitti karti: " + Buttons(card));
+                seen.Undo();
+                wait(seen);
+                card.Refresh();
+                Expect(seen.State == JobState.Undone && listing() == before && !Job.Undoable().Contains(seen)
+                    && Buttons(card) == "Kapat", "sonradan geri alma");
+            }
+
+            // Finishing early: the file in progress is completed, no other is started, and both stay.
+            report = Job.Run("bitir", 6, () => Images.Batch(files, (f, i) =>
+            {
+                if (i == 1) Job.Current.Finish();
+                return convert(f, i);
+            }, null, null));
+            Expect(report.Saved == 2 && made() == 2 && seen.Finishing, "bitir");
+            seen.Undo();
+            wait(seen);
+            Expect(listing() == before, "bitirileni geri alma");
+
+            // Undo while running, one file after another and side by side.
+            foreach (int atOnce in new[] { 1, 3 })
+            {
+                report = Job.Run("yarida", 6, () => Images.Batch(files, (f, i) =>
+                {
+                    if (i == 3) Job.Current.Undo();
+                    return convert(f, i);
+                }, null, null, atOnce));
+                Expect(report == null && seen.State == JobState.Undone && listing() == before, "calisirken geri alma " + atOnce);
+            }
+
+            // A file changed since is kept and reported; the undo can be tried again.
+            report = Job.Run("degisen", 1, () => Images.Scale(files[0], 50));
+            File.AppendAllText(report.File, "x");
+            seen.Undo();
+            wait(seen);
+            Expect(seen.State == JobState.Done && seen.Problem != null && seen.CanUndo && File.Exists(report.File), "degisen kalir");
+            File.Delete(report.File);
+
+            // ZIP: finished early it is a sound archive with what went in; undone it is gone.
+            var missed = new List<string>();
+            report = Job.Run("zip", 1, () => Folders.Zip(new[] { inner }, "paket", CompressionLevel.Optimal,
+                p => Job.Current.Finish(), () => false, missed));
+            using (var archive = new ZipArchive(File.OpenRead(report.File)))
+                Expect(archive.Entries.Count == 1 && archive.Entries[0].Length >= 5000 && report.Text.Contains("2 dosya eklenmeden"),
+                    "zip bitir");
+            seen.Undo();
+            wait(seen);
+            report = Job.Run("zip", 1, () => Folders.Zip(new[] { inner }, "paket", CompressionLevel.Optimal,
+                p => Job.Current.Undo(), () => false, missed));
+            Expect(report == null && listing() == before, "zip geri alma");
+
+            // The window's own cancel gets through a pause.
+            bool quit = false;
+            report = Job.Run("kapat", 1, () =>
+            {
+                Job.Current.Pause();
+                quit = true;
+                Job.Check();
+                return new Outcome { Text = "gecti" };
+            }, () => quit);
+            Expect(report != null && report.Text == "gecti", "pencere iptali");
+
+            if (Pdf.Available)
+            {
+                string pdf = Path.Combine(folder, "s.pdf");
+                MakePdf(pdf, 3);
+                string with = listing();
+                Job.Run("pdf", 1, () => Pdf.SplitEach(pdf));
+                seen.Undo();
+                wait(seen);
+                Expect(seen.State == JobState.Undone && listing() == with, "pdf geri alma");
+                File.Delete(pdf);
+            }
+
+            if (Video.Available)
+            {
+                string film = Path.Combine(folder, "v.mp4");
+                var start = new System.Diagnostics.ProcessStartInfo(Images.Ffmpeg,
+                    "-v error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 20 -pix_fmt yuv420p \"" + film + "\"")
+                { UseShellExecute = false, CreateNoWindow = true };
+                using (var process = System.Diagnostics.Process.Start(start)) process.WaitForExit();
+                string with = listing();
+                double last = 0;
+                using (var moving = new System.Threading.ManualResetEvent(false))
+                {
+                    report = new Outcome();
+                    var worker = new System.Threading.Thread(() => report = Job.Run("video", 1,
+                        () => Video.Run(new VideoJob { Crf = 18 }, film, "kucuk", p =>
+                        {
+                            last = p;
+                            if (p > 0) { Job.Current = null; moving.Set(); }
+                        }, () => false)));
+                    worker.Start();
+                    moving.WaitOne(30000);
+                    var running = seen;
+                    running.Pause();
+                    System.Threading.Thread.Sleep(600); // what was already on its way arrives
+                    double held = last;
+                    System.Threading.Thread.Sleep(1200);
+                    Expect(last == held && held < 1 && running.State == JobState.Running, "video duraklat " + held + " " + last);
+                    running.Resume();
+                    for (int i = 0; i < 200 && last == held; i++) System.Threading.Thread.Sleep(20);
+                    Expect(last > held, "video devam");
+                    running.Undo();
+                    Expect(worker.Join(15000) && report == null && listing() == with, "video geri alma");
+                }
+                File.Delete(film);
+            }
+
+            // A recycled file comes back with its content.
+            string gone = Path.Combine(folder, "donen-" + Guid.NewGuid().ToString("N") + ".txt");
+            File.WriteAllText(gone, "geri gel");
+            var restore = Duplicates.Recycle(gone);
+            bool left = !File.Exists(gone);
+            restore();
+            Expect(left && File.ReadAllText(gone) == "geri gel", "geri donusumden donus");
+            File.Delete(gone);
+            Expect(listing() == before, "is klasoru");
+        }
+        finally
+        {
+            Job.ReleaseAll(); // a failed check must not leave a job paused: the test would never end
+            Job.Show = shown;
+        }
+    }
+
+    // The labels of a card's buttons.
+    static string Buttons(HudCard card)
+    {
+        var row = (System.Windows.Controls.StackPanel)card.Root.FindName("Buttons");
+        return string.Join(",", row.Children.OfType<System.Windows.Controls.Button>()
+            .Select(b => System.Windows.Automation.AutomationProperties.GetName(b)));
+    }
+
+    // Work done side by side gives what work done one after another gave.
+    static void Parallels(string dir)
+    {
+        bool same = true;
+        foreach (int ways in new[] { 2, 3, 5, 9 })
+            for (int edge = 10; edge <= 31; edge++)
+            {
+                int limit = edge;
+                same &= Images.Lowest(10, 30, q => q >= limit, ways) == Math.Min(30, limit)
+                    && Images.Highest(10, 30, q => q <= limit - 1, ways) == Math.Min(30, Math.Max(9, limit - 1));
+            }
+        Expect(same, "es zamanli arama");
+
+        string folder = Path.Combine(dir, "toplu");
+        Directory.CreateDirectory(folder);
+        var files = new List<string>();
+        for (int i = 0; i < 12; i++)
+        {
+            string file = Path.Combine(folder, "g" + i + ".png");
+            using (var drawn = new Bitmap(300 + i, 200)) drawn.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+            files.Add(file);
+        }
+        files.Insert(3, Path.Combine(folder, "yok.png"));
+        var threads = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+        var report = Images.Batch(files.ToArray(), (f, i) =>
+        {
+            threads[System.Threading.Thread.CurrentThread.ManagedThreadId] = true;
+            return Images.ConvertTo(f, ".jpg", () => true);
+        }, null, null, 4);
+        Expect(report.Saved == 12 && report.Failed == 1 && report.File == Path.Combine(folder, "g0.jpg") && threads.Count > 1
+            && report.Text.Contains("yok.png") && Directory.GetFiles(folder, "*.jpg").Length == 12, "es zamanli toplu is");
+        using (var bundle = new Bundle(folder, "hepsi"))
+        {
+            var packed = Images.Batch(files.Where(File.Exists).ToArray(), (f, i) =>
+                Images.SaveEncoded(f, new byte[5000], ".bin", "ayni", false, bundle), null, null, 4);
+            bundle.Finish(packed);
+        }
+        using (var archive = new ZipArchive(File.OpenRead(Path.Combine(folder, "hepsi.zip"))))
+            Expect(archive.Entries.Count == 12 && archive.Entries.All(e => e.Length == 5000)
+                && archive.Entries.Select(e => e.Name).Distinct().Count() == 12, "es zamanli arsiv");
+        int stopped = 0;
+        var cut = Images.Batch(files.ToArray(), (f, i) =>
+        {
+            System.Threading.Interlocked.Increment(ref stopped);
+            return null;
+        }, null, () => stopped >= 2, 4);
+        Expect(cut.Saved == 0 && stopped < files.Count, "es zamanli iptal");
+        Images.WarmUp();
+        Expect(Images.Width(24, 16L << 30) == 8 && Images.Width(24, 1L << 30) == 2 && Images.Width(24, 100 << 20) == 1
+            && Images.Width(4, 16L << 30) == 2 && Images.Width(1, 16L << 30) == 1, "es zamanli sayi");
+
+        // A large PNG, with and without clear areas, reads back pixel for pixel.
+        foreach (bool clear in new[] { false, true })
+        {
+            const int W = 1600, H = 1300; // above Images.LargePng
+            var data = new byte[W * H * 4];
+            var noise = new Random(11);
+            noise.NextBytes(data);
+            for (int i = 3; i < data.Length; i += 4) data[i] = clear && i % 28 == 3 ? (byte)(i % 251) : (byte)255;
+            var source = System.Windows.Media.Imaging.BitmapSource.Create(W, H, 96, 96,
+                System.Windows.Media.PixelFormats.Bgra32, null, data, W * 4);
+            source.Freeze();
+            var back = Images.Decode(Images.Encode(source, null, ".png", 100), ".png");
+            var read = new byte[data.Length];
+            new System.Windows.Media.Imaging.FormatConvertedBitmap(back, System.Windows.Media.PixelFormats.Bgra32, null, 0)
+                .CopyPixels(read, W * 4, 0);
+            Expect(back.PixelWidth == W && back.PixelHeight == H && read.SequenceEqual(data), "buyuk png " + clear);
+        }
     }
 
     static void Keys()

@@ -52,11 +52,22 @@ static class Pdf
             using (var process = Process.Start(start))
             {
                 var errors = process.StandardError.ReadToEndAsync();
-                string output = process.StandardOutput.ReadToEnd();
+                var output = process.StandardOutput.ReadToEndAsync();
+                var job = Job.Current;
+                while (!process.WaitForExit(100))
+                {
+                    if (job == null) continue;
+                    job.Pace(process);
+                    if (!job.Undoing) continue;
+                    try { process.Kill(); }
+                    catch (InvalidOperationException) { } // it ended in the same instant
+                    process.WaitForExit();
+                    throw new OperationCanceledException();
+                }
                 process.WaitForExit();
                 // 3: done, with warnings about oddities in the file.
                 if (process.ExitCode != 0 && process.ExitCode != 3) throw new IOException(Lang.T("PDF işlenemedi: ") + errors.Result.Trim());
-                return output;
+                return output.Result;
             }
         }
         finally { File.Delete(list); }
@@ -93,6 +104,7 @@ static class Pdf
             made = true;
         }
         finally { if (!made) File.Delete(target); }
+        Job.Wrote(target);
         var size = new FileInfo(target).Length;
         return new Outcome { File = target, Bytes = size, Text = Path.GetFileName(target) + "\n" + Pages(target) + Lang.T(" sayfa · ")
             + Images.Size(size) };
@@ -134,6 +146,8 @@ static class Pdf
             made = true;
         }
         finally { if (!made) Directory.Delete(folder, true); }
+        Job.MadeFolder(folder);
+        foreach (var page in Directory.GetFiles(folder)) Job.Wrote(page);
         string first = Directory.GetFiles(folder, "*.pdf").OrderBy(f => f).First();
         return new Outcome { File = first, Text = Path.GetFileName(folder) + "\n" + pages + Lang.T(" sayfa ayrı dosyalara ayrıldı") };
     }

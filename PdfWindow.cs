@@ -158,8 +158,9 @@ class PdfWindow
             string failure = null;
             try
             {
-                outcome = order.Length > 1 ? Pdf.Merge(order, name) : all ? Pdf.SplitEach(order[0])
-                    : Pdf.Extract(order[0], range, name);
+                string title = Lang.T(order.Length > 1 ? "PDF birleştirme" : all ? "Sayfaları ayırma" : "Sayfaları alma");
+                outcome = Job.Run(title, 1, () => order.Length > 1 ? Pdf.Merge(order, name) : all ? Pdf.SplitEach(order[0])
+                    : Pdf.Extract(order[0], range, name));
             }
             catch (Exception e)
             {
@@ -170,7 +171,7 @@ class PdfWindow
             {
                 running = false;
                 status.Visibility = Visibility.Collapsed;
-                if (failure == null)
+                if (failure == null && outcome != null) // null without a failure: undone meanwhile
                 {
                     Images.Notify(outcome);
                     Window.Close();

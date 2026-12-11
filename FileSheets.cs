@@ -159,8 +159,48 @@ static class Duplicates
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperationW(ref Operation operation);
 
-    // To the Recycle Bin. Windows asks first where it could only delete for good.
-    public static void Recycle(string file)
+    // Where the bin put a deleted file: it keeps each as $R… beside a note $I… that holds the old path.
+    // The newest note for this path, or null.
+    static string Note(string file)
+    {
+        string bin = Path.Combine(Path.GetPathRoot(file), "$Recycle.Bin",
+            System.Security.Principal.WindowsIdentity.GetCurrent().User.Value);
+        if (!Directory.Exists(bin)) return null;
+        string found = null;
+        long newest = 0;
+        foreach (var note in Directory.GetFiles(bin, "$I*"))
+        {
+            byte[] data;
+            try { data = File.ReadAllBytes(note); }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            // Version, size and time of deletion (8 bytes each); from version 2 on the length of the path precedes it.
+            if (data.Length < 28) continue;
+            int start = BitConverter.ToInt64(data, 0) >= 2 ? 28 : 24;
+            string old = System.Text.Encoding.Unicode.GetString(data, start, (data.Length - start) & ~1).Split('\0')[0];
+            long time = BitConverter.ToInt64(data, 16);
+            if (!string.Equals(old, file, StringComparison.OrdinalIgnoreCase) || time < newest) continue;
+            found = note;
+            newest = time;
+        }
+        return found;
+    }
+
+    // Puts a recycled file back where it was; nothing that took its place meanwhile is overwritten.
+    static void Restore(string file, string note)
+    {
+        string kept = note == null ? null : Path.Combine(Path.GetDirectoryName(note), "$R" + Path.GetFileName(note).Substring(2));
+        if (kept == null || !File.Exists(kept))
+            throw new IOException(Path.GetFileName(file) + ": " + Lang.T("Geri Dönüşüm Kutusu'nda bulunamadı."));
+        if (File.Exists(file) || Directory.Exists(file))
+            throw new IOException(Path.GetFileName(file) + ": " + Lang.T("Bu adda bir dosya zaten var."));
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        File.Move(kept, file);
+        File.Delete(note);
+    }
+
+    // To the Recycle Bin. Windows asks first where it could only delete for good. Returns what brings it back.
+    public static Action Recycle(string file)
     {
         // Other drives have no Recycle Bin: nothing is deleted there.
         if (new DriveInfo(Path.GetPathRoot(file)).DriveType != DriveType.Fixed)
@@ -170,6 +210,8 @@ static class Duplicates
         int result = SHFileOperationW(ref operation);
         if (result != 0 || operation.Aborted || File.Exists(file))
             throw new IOException(Lang.T("Geri Dönüşüm Kutusu'na taşınamadı."));
+        string note = Note(file);
+        return () => Restore(file, note);
     }
 }
 
@@ -302,6 +344,7 @@ class DuplicatesWindow
         if (ask && MessageBox.Show(Sheet.Window, Lang.F("{0} dosya Geri Dönüşüm Kutusu'na taşınsın mı?", marked.Length),
             "All In One", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var chosen = new HashSet<string>(marked);
+        var restores = new List<Action>();
         int gone = 0;
         var failed = new List<string>();
         foreach (var group in groups)
@@ -314,7 +357,7 @@ class DuplicatesWindow
                 {
                     if (!safe || !Unchanged(file, group.Item1.Size))
                         throw new IOException(Lang.T("Aramadan sonra değişmiş; silinmedi."));
-                    Duplicates.Recycle(file);
+                    restores.Add(Duplicates.Recycle(file));
                     gone++;
                 }
                 catch (Exception e)
@@ -323,6 +366,18 @@ class DuplicatesWindow
                     failed.Add(Path.GetFileName(file) + ": " + e.Message);
                 }
             }
+        }
+        if (gone > 0)
+        {
+            var job = Job.Begin(Lang.T("Kopya silme"), gone);
+            foreach (var restore in restores) job.OnUndo(restore);
+            // The restored files are found again by searching once more.
+            job.Reverted = unmet => Sheet.Later(() =>
+            {
+                if (unmet == null) Search();
+                else Sheet.Say(unmet, true);
+            });
+            job.End(new Outcome { Text = Lang.F("{0} dosya Geri Dönüşüm Kutusu'na taşındı.", gone) });
         }
         // Groups that still have two copies stay in the list.
         List(groups.Select(g => new Copies { Size = g.Item1.Size, Files = g.Item1.Files.Where(File.Exists).ToArray() })
@@ -427,8 +482,8 @@ class OrganizeWindow
     public readonly Sheet Sheet = new Sheet("All In One - " + Lang.T("Klasörü Düzenle"), Lang.T("Klasörü Düzenle"));
     readonly string folder;
     bool byMonth;
-    List<RenameItem> plan, moved;
-    List<string> made;
+    List<RenameItem> plan;
+    Job last; // what "undo" reverses
 
     public OrganizeWindow(string chosen)
     {
@@ -452,7 +507,7 @@ class OrganizeWindow
         move.Click += (s, e) => Move();
         var undo = Sheet.Get<Button>("Extra");
         undo.Content = Lang.T("Geri al");
-        undo.Click += (s, e) => Undo();
+        undo.Click += (s, e) => { if (last != null) last.Undo(); };
         Preview();
     }
 
@@ -499,6 +554,7 @@ class OrganizeWindow
         // The folder may have changed since the preview was made.
         Preview();
         if (!Sheet.Get<Button>("Save").IsEnabled) return;
+        List<string> made;
         try { made = Organizer.Apply(plan); }
         catch (Exception e)
         {
@@ -507,24 +563,27 @@ class OrganizeWindow
             Sheet.Say(e.Message, true);
             return;
         }
-        moved = plan;
+        var moved = plan;
         Sheet.Get<Button>("Save").IsEnabled = false;
         Sheet.Get<Button>("Extra").Visibility = Visibility.Visible;
         Sheet.Get<Button>("Extra").IsEnabled = true;
         Sheet.Say(Lang.F("{0} dosya taşındı.", moved.Count), false);
-        Images.Notify(new Outcome { File = moved[0].To, Text = Lang.F("{0} dosya taşındı.", moved.Count) });
+        var outcome = new Outcome { File = moved[0].To, Text = Lang.F("{0} dosya taşındı.", moved.Count) };
+        var job = Job.Begin(Lang.T("Klasör düzenleme"), moved.Count);
+        job.OnUndo(() => Organizer.Undo(moved, made));
+        job.Reverted = problem => Sheet.Later(() => Restored(problem));
+        last = job;
+        job.End(outcome);
+        Images.Notify(outcome);
     }
 
-    void Undo()
+    void Restored(string problem)
     {
-        if (moved == null) return;
-        try { Organizer.Undo(moved, made); }
-        catch (Exception e)
+        if (problem != null)
         {
-            Sheet.Say(e.Message, true);
+            Sheet.Say(problem, true);
             return;
         }
-        moved = null;
         Sheet.Get<Button>("Extra").IsEnabled = false;
         Preview();
         Sheet.Say(Lang.T("Dosyalar eski yerlerine döndü."), false);

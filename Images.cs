@@ -4,8 +4,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.IO.Compression;
+using System.IO.Pipes;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -47,8 +50,13 @@ class Bundle : IDisposable
         this.name = name;
     }
 
-    // Returns the name the entry got.
+    // Returns the name the entry got. Files of a batch are made side by side, so they take turns here.
     public string Add(string entryName, string ext, byte[] data)
+    {
+        lock (taken) return Write(entryName, ext, data);
+    }
+
+    string Write(string entryName, string ext, byte[] data)
     {
         string problem = Naming.Problem(entryName);
         if (problem != null) throw new ArgumentException(problem);
@@ -74,6 +82,7 @@ class Bundle : IDisposable
         if (broken) throw new IOException(Lang.T("ZIP dosyası yazılamadı."));
         zip.Dispose();
         finished = true;
+        Job.Wrote(File);
         var lines = report.Text.Split('\n');
         lines[0] += " · " + Path.GetFileName(File);
         report.Text = string.Join("\n", lines);
@@ -197,41 +206,112 @@ static class Images
     }
 
     // A one-click job for the selection: one file reports itself, several are summed up in one message.
-    public static void Start(string[] files, Func<string, Outcome> job)
+    public static void Start(string title, string[] files, Func<string, Outcome> job)
     {
-        if (files.Length == 1) Start(() => job(files[0]));
-        else Start(() => Batch(files, (file, index) => job(file), null, null));
+        if (files.Length == 1) Start(title, 1, () => job(files[0]));
+        else Start(title, files.Length, () => Batch(files, (file, index) => job(file), null, null, AtOnce));
     }
 
-    // Runs the files one after another; one failure does not stop the rest.
-    public static Outcome Batch(string[] files, Func<string, int, Outcome> job, Action<int> progress, Func<bool> cancelled)
+    // A one-click job on files: it has a card on the screen, where it can be paused and undone.
+    public static void Start(string title, int files, Func<Outcome> job)
     {
+        Start(() => Job.Run(Lang.T(title), files, job));
+    }
+
+    // How many pictures are worked on side by side: half the cores, and no more than the free memory holds,
+    // as each can take a few hundred megabytes. Pushed into the page file, side by side would be the slower way.
+    public static int AtOnce { get { return Width(Environment.ProcessorCount, FreeMemory()); } }
+
+    public static int Width(int cores, long free)
+    {
+        return (int)Math.Max(1, Math.Min(Math.Min(8, cores / 2), free / (350L << 20)));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryState
+    {
+        public uint Length, Load;
+        public ulong Total, Free, PageTotal, PageFree, VirtualTotal, VirtualFree, Extended;
+    }
+
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryState state);
+
+    static long FreeMemory()
+    {
+        var state = new MemoryState { Length = (uint)Marshal.SizeOf(typeof(MemoryState)) };
+        return GlobalMemoryStatusEx(ref state) ? (long)state.Free : 1L << 30;
+    }
+    [ThreadStatic] static bool crowded; // this thread is one of several: it does not spread its own work further
+
+    // Runs the files, atOnce at a time; one failure does not stop the rest. The report follows the files' order.
+    public static Outcome Batch(string[] files, Func<string, int, Outcome> job, Action<int> progress, Func<bool> cancelled,
+        int atOnce = 1)
+    {
+        var results = new Outcome[files.Length];
+        var errors = new Exception[files.Length];
+        var done = new bool[files.Length]; // false: never started, as the batch was cancelled
+        int next = -1;
+        var watch = Job.Current; // the workers are threads of their own, so it is handed on to them
+        if (watch != null) watch.Total = files.Length;
+        Action work = () =>
+        {
+            for (int i; (i = Interlocked.Increment(ref next)) < files.Length; )
+            {
+                if (watch != null && !watch.Hold()) break;
+                if (cancelled != null && cancelled()) break;
+                if (progress != null) progress(i);
+                try { results[i] = job(files[i], i); }
+                catch (OperationCanceledException e)
+                {
+                    if (watch != null && watch.Undoing) break;
+                    errors[i] = e;
+                }
+                catch (Exception e) { errors[i] = e; }
+                done[i] = true;
+                if (watch != null) watch.Step();
+            }
+        };
+        int count = Math.Min(atOnce, files.Length);
+        if (count <= 1) work();
+        else
+        {
+            var workers = Enumerable.Range(0, count).Select(n => new Thread(() =>
+            {
+                crowded = true;
+                Job.Current = watch;
+                work();
+            })).ToArray();
+            foreach (var worker in workers)
+            {
+                worker.SetApartmentState(ApartmentState.STA); // as imaging and the clipboard want it
+                worker.Start();
+            }
+            foreach (var worker in workers) worker.Join();
+        }
+
         int saved = 0, skipped = 0, failed = 0;
         string first = null, problem = null;
         long before = 0, after = 0; // of the saved files
         for (int i = 0; i < files.Length; i++)
         {
-            if (cancelled != null && cancelled()) break;
-            if (progress != null) progress(i);
-            try
-            {
-                var outcome = job(files[i], i);
-                if (outcome == null || outcome.File == null) { skipped++; continue; }
-                saved++;
-                first = first ?? outcome.File;
-                before += new FileInfo(files[i]).Length;
-                after += outcome.Bytes;
-            }
-            catch (Exception e)
+            if (!done[i]) continue;
+            if (errors[i] != null)
             {
                 failed++;
-                Log.Error("toplu işlem: " + files[i], e);
-                problem = problem ?? Path.GetFileName(files[i]) + ": " + e.Message;
+                Log.Error("toplu işlem: " + files[i], errors[i]);
+                problem = problem ?? Path.GetFileName(files[i]) + ": " + errors[i].Message;
+                continue;
             }
+            var outcome = results[i];
+            if (outcome == null || outcome.File == null) { skipped++; continue; }
+            saved++;
+            first = first ?? outcome.File;
+            before += new FileInfo(files[i]).Length;
+            after += outcome.Bytes;
         }
         string text = saved + Lang.T(" dosya kaydedildi") + (skipped > 0 ? ", " + skipped + Lang.T(" atlandı") : "")
-            + (failed > 0 ? ", " + failed + " hata" : "")
-            + (saved > 0 ? "\nToplam " + Size(before) + " → " + Size(after) + " · " + Difference(before, after) : "")
+            + (failed > 0 ? ", " + failed + Lang.T(" hata") : "")
+            + (saved > 0 ? Lang.T("\nToplam ") + Size(before) + " → " + Size(after) + " · " + Difference(before, after) : "")
             + (failed > 0 ? "\n" + problem : "");
         return new Outcome { File = first, Saved = saved, Failed = failed, Text = text };
     }
@@ -240,7 +320,8 @@ static class Images
     public static Func<bool> Once(Func<bool> ask)
     {
         bool? answer = null;
-        return () => (answer ?? (answer = ask())).Value;
+        var turn = new object();
+        return () => { lock (turn) return (answer ?? (answer = ask())).Value; };
     }
 
     static MessageBoxResult Show(string text, MessageBoxButton buttons)
@@ -249,10 +330,19 @@ static class Images
             MessageBoxOptions.DefaultDesktopOnly);
     }
 
+    static readonly object asking = new object(); // one question on screen at a time
+
     public static bool AskWhiteBackground()
     {
-        return Show(Lang.T("Bu görselde saydam alanlar var. Yeni dosyada beyaz olacaklar. Devam edilsin mi?"),
+        lock (asking) return Show(Lang.T("Bu görselde saydam alanlar var. Yeni dosyada beyaz olacaklar. Devam edilsin mi?"),
             MessageBoxButton.YesNo) == MessageBoxResult.Yes;
+    }
+
+    // Starts the codecs before the first picture asks for them.
+    public static void WarmUp()
+    {
+        var dot = BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgra32, null, new byte[8 * 8 * 4], 32);
+        foreach (var ext in new[] { ".jpg", ".png" }) Decode(Encode(dot, null, ext, 90), ext);
     }
 
     public static Picture Load(string path)
@@ -342,26 +432,62 @@ static class Images
     static byte[] EncodeWebp(BitmapSource source, int quality)
     {
         if (Ffmpeg == null) throw new NotSupportedException(Lang.T("WebP için FFmpeg bulunamadı."));
-        string stem = Path.Combine(Path.GetTempPath(), "AllInOne-" + Guid.NewGuid().ToString("N"));
-        string input = stem + ".png", output = stem + ".webp";
-        try
+        // Level 4 is FFmpeg's usual one: level 6 took two thirds longer for files 3 percent smaller.
+        try { return ThroughFfmpeg(source, "-c:v libwebp -quality " + quality + " -compression_level 4"); }
+        catch (IOException e) { throw new IOException(Lang.T("WebP oluşturulamadı: ") + e.Message, e); }
+    }
+
+    // From this many pixels FFmpeg writes a PNG several times faster than Windows does, pixel for pixel the same
+    // and a little smaller; below it, starting FFmpeg would cost more than it saves.
+    public const int LargePng = 2000000;
+
+    static byte[] EncodeLargePng(BitmapSource source)
+    {
+        // Without clear areas three bytes a pixel say everything. Level 3 is where more effort stops paying.
+        return ThroughFfmpeg(source, "-pix_fmt " + (HasTransparency(source) ? "rgba" : "rgb24") + " -c:v png -compression_level 3");
+    }
+
+    // The pixels are handed over as they are, alpha included, and the result is read back: nothing touches the
+    // disk on the way. (Through a named pipe, as .NET can put a byte order mark before the first pixel of the
+    // ordinary input pipe, which shifts the whole picture.)
+    static byte[] ThroughFfmpeg(BitmapSource source, string settings)
+    {
+        if (source.Format != PixelFormats.Bgra32) source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var pixels = Pixels(source);
+        string name = "AllInOne-" + Guid.NewGuid().ToString("N");
+        using (var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous, 0, 1 << 20))
         {
-            File.WriteAllBytes(input, Encode(source, null, ".png", 100)); // lossless hand-over, alpha included
-            var info = new System.Diagnostics.ProcessStartInfo(Ffmpeg,
-                "-nostdin -v error -i \"" + input + "\" -c:v libwebp -quality " + quality + " -compression_level 6 \"" + output + "\"")
-            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+            var info = new System.Diagnostics.ProcessStartInfo(Ffmpeg, "-nostdin -v error -f rawvideo -pix_fmt bgra -s "
+                + source.PixelWidth + "x" + source.PixelHeight + " -i \\\\.\\pipe\\" + name + " " + settings + " -f image2pipe pipe:1")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            var connected = pipe.BeginWaitForConnection(null, null);
             using (var process = System.Diagnostics.Process.Start(info))
             {
-                string errors = process.StandardError.ReadToEnd();
-                process.WaitForExit();
-                if (process.ExitCode != 0) throw new IOException(Lang.T("WebP oluşturulamadı: ") + errors.Trim());
+                var errors = process.StandardError.ReadToEndAsync();
+                var made = new MemoryStream();
+                var reading = process.StandardOutput.BaseStream.CopyToAsync(made);
+                try
+                {
+                    while (!connected.AsyncWaitHandle.WaitOne(10))
+                        if (process.HasExited) throw new IOException(errors.Result.Trim()); // it never asked for the pixels
+                    pipe.EndWaitForConnection(connected);
+                    try
+                    {
+                        pipe.Write(pixels, 0, pixels.Length);
+                        pipe.Dispose(); // the end of the picture
+                    }
+                    catch (IOException) { } // it gave up: its own words say why
+                    process.WaitForExit();
+                    reading.Wait();
+                    if (process.ExitCode != 0 || made.Length == 0) throw new IOException(errors.Result.Trim());
+                    return made.ToArray();
+                }
+                finally
+                {
+                    if (!process.HasExited) process.Kill();
+                }
             }
-            return File.ReadAllBytes(output);
-        }
-        finally
-        {
-            File.Delete(input);
-            File.Delete(output);
         }
     }
 
@@ -370,6 +496,14 @@ static class Images
         var data = new byte[checked(source.PixelWidth * source.PixelHeight * 4)];
         source.CopyPixels(data, source.PixelWidth * 4, 0);
         return data;
+    }
+
+    // Splits 0..count between the cores, unless this thread already shares them with other files.
+    static void Bands(int count, Action<int, int> work)
+    {
+        int parts = crowded ? 1 : Math.Max(1, Math.Min(count, Environment.ProcessorCount));
+        if (parts == 1) work(0, count);
+        else Parallel.For(0, parts, p => work((int)((long)p * count / parts), (int)((long)(p + 1) * count / parts)));
     }
 
     static bool HasTransparency(BitmapSource source)
@@ -382,11 +516,15 @@ static class Images
     static BitmapSource OnWhite(BitmapSource source)
     {
         var data = Pixels(source);
-        for (int i = 0; i < data.Length; i += 4)
+        Bands(data.Length / 4, (from, to) =>
         {
-            int a = data[i + 3];
-            for (int c = 0; c < 3; c++) data[i + c] = (byte)((data[i + c] * a + 255 * (255 - a)) / 255);
-        }
+            for (int i = from * 4; i < to * 4; i += 4)
+            {
+                int a = data[i + 3];
+                if (a == 255) continue; // opaque stays as it is
+                for (int c = 0; c < 3; c++) data[i + c] = (byte)((data[i + c] * a + 255 * (255 - a)) / 255);
+            }
+        });
         var flat = BitmapSource.Create(source.PixelWidth, source.PixelHeight, 96, 96, PixelFormats.Bgr32, null,
             data, source.PixelWidth * 4);
         return new FormatConvertedBitmap(flat, PixelFormats.Bgr24, null, 0);
@@ -412,9 +550,12 @@ static class Images
     {
         int step = 1 + (100 - quality) / 4;
         var data = Pixels(source);
-        for (int i = 0; i < data.Length; i += 4)
-            for (int c = 0; c < 3; c++)
-                data[i + c] = data[i + 3] == 0 ? (byte)0 : (byte)Math.Min(255, (data[i + c] + step / 2) / step * step);
+        Bands(data.Length / 4, (from, to) =>
+        {
+            for (int i = from * 4; i < to * 4; i += 4)
+                for (int c = 0; c < 3; c++)
+                    data[i + c] = data[i + 3] == 0 ? (byte)0 : (byte)Math.Min(255, (data[i + c] + step / 2) / step * step);
+        });
         var result = BitmapSource.Create(source.PixelWidth, source.PixelHeight, 96, 96, PixelFormats.Bgra32, null,
             data, source.PixelWidth * 4);
         result.Freeze();
@@ -424,6 +565,13 @@ static class Images
     public static byte[] Encode(BitmapSource source, ReadOnlyCollection<ColorContext> colors, string ext, int quality)
     {
         if (ext == ".webp") return EncodeWebp(source, quality);
+        // A colour profile can only be kept by Windows' own writer.
+        if (ext == ".png" && Ffmpeg != null && (colors == null || colors.Count == 0)
+            && (long)source.PixelWidth * source.PixelHeight >= LargePng)
+        {
+            try { return EncodeLargePng(source); }
+            catch (IOException e) { Log.Error("FFmpeg PNG yazamadı, Windows deneniyor", e); }
+        }
         BitmapEncoder encoder;
         switch (ext)
         {
@@ -547,7 +695,9 @@ static class Images
         long before = new FileInfo(original).Length;
         if (onlyIfSmaller && data.Length >= before)
             return new Outcome { Text = Lang.T("Dosya küçülmediği için kaydedilmedi. Kaliteyi düşürmeyi dene.") };
+        Job.Check();
         string target = bundle == null ? SaveNew(original, name, ext, data) : bundle.Add(name, ext, data);
+        if (bundle == null) Job.Wrote(target); // an archive is reported when it is complete
         return new Outcome { File = target, Bytes = data.Length, Text = Path.GetFileName(target) + "\n" + Size(before)
             + " → " + Size(data.Length) + " · " + Difference(before, data.Length) };
     }
@@ -567,44 +717,51 @@ static class Images
     }
 
     // The lowest value in low..high that passes, assuming higher values keep passing; high when none does.
-    public static int Lowest(int low, int high, Func<int, bool> passes)
+    // ways: how many values are tried side by side in each round.
+    public static int Lowest(int low, int high, Func<int, bool> passes, int ways = 1)
     {
         while (low < high)
         {
-            int middle = (low + high) / 2;
-            if (passes(middle)) high = middle; else low = middle + 1;
+            // Evenly spread over low..high - 1; with one way this is the middle.
+            int count = Math.Min(ways, high - low);
+            var tries = Enumerable.Range(1, count).Select(i => low + (int)((long)(high - low) * i / (count + 1))).ToArray();
+            var good = new bool[count];
+            if (count == 1) good[0] = passes(tries[0]);
+            else Parallel.For(0, count, i => good[i] = passes(tries[i]));
+            int first = Array.IndexOf(good, true);
+            if (first >= 0) high = tries[first];
+            if (first != 0) low = tries[(first < 0 ? count : first) - 1] + 1;
         }
         return low;
     }
 
     // The highest value in low..high that passes, assuming lower values keep passing; low - 1 when none does.
-    public static int Highest(int low, int high, Func<int, bool> passes)
+    public static int Highest(int low, int high, Func<int, bool> passes, int ways = 1)
     {
-        if (!passes(low)) return low - 1;
-        while (low < high)
-        {
-            int middle = (low + high + 1) / 2;
-            if (passes(middle)) low = middle; else high = middle - 1;
-        }
-        return low;
+        return Lowest(low, high + 1, q => q > high || !passes(q), ways) - 1;
+    }
+
+    // How many qualities of one picture are tried side by side: few, as each takes much memory.
+    static int Ways { get { return crowded ? 1 : Math.Max(1, Math.Min(5, Environment.ProcessorCount / 3)); } }
+
+    // Encoded results by quality, each made once, also when asked for from several threads.
+    static Func<int, byte[]> Remembered(Func<int, byte[]> encode)
+    {
+        var made = new System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<byte[]>>();
+        return quality => made.GetOrAdd(quality, q => new Lazy<byte[]>(() => encode(q))).Value;
     }
 
     // The smallest file that still looks like the original.
     public static Candidate Smart(BitmapSource source, ReadOnlyCollection<ColorContext> colors, string ext)
     {
         var original = Luma(source);
-        var tried = new Dictionary<int, byte[]>();
-        Func<int, byte[]> encode = q =>
-        {
-            if (!tried.ContainsKey(q)) tried[q] = TryQuality(source, colors, ext, q);
-            return tried[q];
-        };
+        var encode = Remembered(q => TryQuality(source, colors, ext, q));
         int quality = Lowest(SmartFloor, SmartCeiling, q =>
         {
             var look = Decode(encode(q), ext);
             if (look == null) throw new NotSupportedException(Lang.T("Bu biçim geri okunamadığı için kalite ölçülemiyor."));
             return Similarity(original, Luma(look), source.PixelWidth, source.PixelHeight) >= LooksSame(ext);
-        });
+        }, Ways);
         return new Candidate { Data = encode(quality), Quality = quality, Width = source.PixelWidth, Height = source.PixelHeight };
     }
 
@@ -616,13 +773,9 @@ static class Images
         var current = source;
         for (int round = 0; round < 12; round++)
         {
-            var tried = new Dictionary<int, byte[]>();
-            Func<int, byte[]> encode = q =>
-            {
-                if (!tried.ContainsKey(q)) tried[q] = TryQuality(current, colors, ext, q);
-                return tried[q];
-            };
-            int quality = Highest(Floor, 95, q => encode(q).Length <= limit);
+            var picture = current;
+            var encode = Remembered(q => TryQuality(picture, colors, ext, q));
+            int quality = Highest(Floor, 95, q => encode(q).Length <= limit, Ways);
             if (quality >= Floor)
                 return new Candidate { Data = encode(quality), Quality = quality, Width = current.PixelWidth,
                     Height = current.PixelHeight, Resized = current != source };
@@ -641,11 +794,14 @@ static class Images
         if (source.Format != PixelFormats.Bgra32) source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         var data = Pixels(source);
         var luma = new byte[data.Length / 4];
-        for (int i = 0; i < luma.Length; i++)
+        Bands(luma.Length, (from, to) =>
         {
-            int y = (29 * data[i * 4] + 150 * data[i * 4 + 1] + 77 * data[i * 4 + 2]) >> 8, a = data[i * 4 + 3];
-            luma[i] = (byte)((y * a + 255 * (255 - a)) / 255);
-        }
+            for (int i = from; i < to; i++)
+            {
+                int y = (29 * data[i * 4] + 150 * data[i * 4 + 1] + 77 * data[i * 4 + 2]) >> 8, a = data[i * 4 + 3];
+                luma[i] = (byte)((y * a + 255 * (255 - a)) / 255);
+            }
+        });
         return luma;
     }
 
@@ -654,24 +810,27 @@ static class Images
     {
         const double C1 = 6.5025, C2 = 58.5225; // (0.01 * 255)² and (0.03 * 255)²
         int block = Math.Min(8, Math.Min(width, height));
-        double total = 0;
-        int blocks = 0;
-        for (int top = 0; top + block <= height; top += block)
-            for (int left = 0; left + block <= width; left += block)
-            {
-                long sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
-                for (int y = top; y < top + block; y++)
-                    for (int x = left; x < left + block; x++)
-                    {
-                        int va = a[y * width + x], vb = b[y * width + x];
-                        sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb;
-                    }
-                double n = block * block, ma = sa / n, mb = sb / n;
-                double varA = saa / n - ma * ma, varB = sbb / n - mb * mb, covariance = sab / n - ma * mb;
-                total += (2 * ma * mb + C1) * (2 * covariance + C2) / ((ma * ma + mb * mb + C1) * (varA + varB + C2));
-                blocks++;
-            }
-        return total / blocks;
+        // One sum for each row of blocks, added in order, so the result does not depend on the number of cores.
+        int down = height / block, across = width / block;
+        var sums = new double[down];
+        Bands(down, (from, to) =>
+        {
+            for (int row = from; row < to; row++)
+                for (int left = 0, top = row * block; left + block <= width; left += block)
+                {
+                    long sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+                    for (int y = top; y < top + block; y++)
+                        for (int x = left; x < left + block; x++)
+                        {
+                            int va = a[y * width + x], vb = b[y * width + x];
+                            sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb;
+                        }
+                    double n = block * block, ma = sa / n, mb = sb / n;
+                    double varA = saa / n - ma * ma, varB = sbb / n - mb * mb, covariance = sab / n - ma * mb;
+                    sums[row] += (2 * ma * mb + C1) * (2 * covariance + C2) / ((ma * ma + mb * mb + C1) * (varA + varB + C2));
+                }
+        });
+        return sums.Sum() / ((long)down * across);
     }
 
     public static Outcome CompressSmart(string path)

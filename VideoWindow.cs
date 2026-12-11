@@ -296,13 +296,15 @@ class VideoWindow
             string failure = null;
             try
             {
-                outcome = job.Task == VideoTask.Merge ? Video.Merge(order, name, report(0), () => cancel)
+                string title = Lang.T(job.Task == VideoTask.Compress ? "Video sıkıştırma" : job.Task == VideoTask.Gif ? "GIF yapma"
+                    : job.Task == VideoTask.Audio ? "Sesi ayırma" : job.Task == VideoTask.Trim ? "Video kesme" : "Video birleştirme");
+                outcome = global::Job.Run(title, count,() => job.Task == VideoTask.Merge ? Video.Merge(order, name, report(0), () => cancel)
                     : !Many ? one(order[0], 0) : Images.Batch(order, (path, i) =>
                 {
                     // A cancelled file is neither saved nor an error; the batch stops before the next one.
                     try { return one(path, i); }
                     catch (OperationCanceledException) { return null; }
-                }, null, () => cancel);
+                }, null, () => cancel), () => cancel);
             }
             catch (OperationCanceledException) { }
             catch (Exception e)

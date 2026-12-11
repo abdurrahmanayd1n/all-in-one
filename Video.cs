@@ -241,6 +241,8 @@ static class Video
     static void Encode(string arguments, double seconds, Action<double> progress, Func<bool> cancelled)
     {
         var errors = new StringBuilder();
+        var job = Job.Current;
+        Job.Check();
         using (var process = new Process { StartInfo = Command(Images.Ffmpeg, arguments) })
         {
             process.OutputDataReceived += (s, e) =>
@@ -254,21 +256,37 @@ static class Video
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             while (!process.WaitForExit(100))
-                if (cancelled())
+            {
+                if (job != null) job.Pace(process);
+                if (cancelled() || job != null && job.Undoing)
                 {
                     try { process.Kill(); }
                     catch (InvalidOperationException) { } // it ended in the same instant
                     process.WaitForExit();
                     throw new OperationCanceledException();
                 }
+            }
             process.WaitForExit(); // lets the last lines arrive
             if (process.ExitCode != 0) throw new IOException(Lang.T("FFmpeg hata verdi: ") + errors.ToString().Trim());
         }
     }
 
+    // The progress of one video, also shown on the card of the current job.
+    static Action<double> Watched(Action<double> progress)
+    {
+        var watch = Job.Current;
+        if (watch == null) return progress;
+        return p =>
+        {
+            watch.Part(p);
+            progress(p);
+        };
+    }
+
     // Runs the job on one file. The result is written under a temporary name and renamed when it is complete.
     public static Outcome Run(VideoJob job, string input, string name, Action<double> progress, Func<bool> cancelled)
     {
+        progress = Watched(progress);
         string problem = Naming.Problem(name);
         if (problem != null) throw new ArgumentException(problem);
         var info = Probe(input);
@@ -359,6 +377,7 @@ static class Video
     // Joins the videos in this order into one new file next to the first.
     public static Outcome Merge(string[] inputs, string name, Action<double> progress, Func<bool> cancelled)
     {
+        progress = Watched(progress);
         string problem = Naming.Problem(name);
         if (problem != null) throw new ArgumentException(problem);
         if (inputs.Length < 2) throw new ArgumentException(Lang.T("Birleştirmek için en az iki video gerekli."));
@@ -401,9 +420,14 @@ static class Video
             try
             {
                 File.Move(temp, target);
-                return target;
             }
-            catch (IOException) { if (!File.Exists(target)) throw; }
+            catch (IOException)
+            {
+                if (!File.Exists(target)) throw;
+                continue;
+            }
+            Job.Wrote(target);
+            return target;
         }
     }
 }

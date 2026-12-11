@@ -212,20 +212,21 @@ static class Tools
             {
                 var confirm = Images.Once(Images.AskWhiteBackground);
                 // In a mixed selection, files that already have the format are left alone.
-                Images.Start(files, f => Family(f) == e ? new Outcome { Text = Lang.T("Zaten bu biçimde.") } : Images.ConvertTo(f, e, confirm));
+                Images.Start("Format değiştirme", files,
+                    f => Family(f) == e ? new Outcome { Text = Lang.T("Zaten bu biçimde.") } : Images.ConvertTo(f, e, confirm));
             }
         }).ToArray();
         var sizes = new[] { 25, 50, 75, 200 }.Select(n => new Item
         {
             Label = Lang.Percent(n),
             Hint = Lang.T("Yeni boyut"),
-            Run = () => Images.Start(files, f => Images.Scale(f, n))
+            Run = () => Images.Start("Ölçeklendirme", files, f => Images.Scale(f, n))
         }).ToArray();
         Func<string, int, Item> level = (label, quality) => new Item
         {
             Label = label,
             Hint = Lang.T("Kalite ") + quality,
-            Run = () => Images.Start(files, f => Images.Compress(f, quality))
+            Run = () => Images.Start("Sıkıştırma", files, f => Images.Compress(f, quality))
         };
 
         return new[]
@@ -239,8 +240,10 @@ static class Tools
                 Children = new[]
                 {
                     level(Lang.T("Hafif"), 85), level(Lang.T("Orta"), 70), level(Lang.T("Güçlü"), 50),
-                    new Item { Label = Lang.T("Akıllı"), Hint = Lang.T("Gözle aynı"), Run = () => Images.Start(files, Images.CompressSmart) },
-                    new Item { Label = Lang.T("500 KB"), Hint = Lang.T("Altına indir"), Run = () => Images.Start(files, f => Images.CompressUnder(f, 500)) }
+                    new Item { Label = Lang.T("Akıllı"), Hint = Lang.T("Gözle aynı"),
+                        Run = () => Images.Start("Sıkıştırma", files, Images.CompressSmart) },
+                    new Item { Label = Lang.T("500 KB"), Hint = Lang.T("Altına indir"),
+                        Run = () => Images.Start("Sıkıştırma", files, f => Images.CompressUnder(f, 500)) }
                 },
                 Run = () => Editor.Open(files, Mode.Compress) },
             new Item { Label = Lang.T("Metni\nAl"), Hint = Lang.T("Pencereyi aç"), Icon = "\uE8D2",
@@ -248,7 +251,7 @@ static class Tools
                 Run = () => Reader.Open(files) },
             new Item { Label = Lang.T("Hazır\nAyar"), Hint = Lang.T("Ayarları aç"), Icon = "\uE945",
                 Children = Presets.All().Select(preset => new Item { Label = preset.Name, Hint = Lang.T("Tek tıkla"),
-                    Run = () => Images.Start(files, f => Presets.Apply(preset, f)) }).ToArray(),
+                    Run = () => Images.Start("Hazır ayar", files, f => Presets.Apply(preset, f)) }).ToArray(),
                 Run = () => Editor.Open(files, Mode.Preset) },
             more()
         };
@@ -291,7 +294,7 @@ static class Tools
         var own = files.Length == 1
             ? new Item { Label = Lang.T("Sayfaları\nAyır"), Hint = Lang.T("Ayarları aç"), Icon = "\uE8C6",
                 Children = new[] { new Item { Label = Lang.T("Tek tek"), Hint = Lang.T("Her sayfa ayrı"),
-                    Run = () => Images.Start(() => Pdf.SplitEach(files[0])) } },
+                    Run = () => Images.Start("Sayfaları ayırma", 1, () => Pdf.SplitEach(files[0])) } },
                 Run = () => PdfWindow.Open(files) }
             : new Item { Label = Lang.T("PDF\nBirleştir"), Hint = Lang.T("Sırayı seç"), Icon = "\uE71B",
                 Run = () => PdfWindow.Open(files) };
@@ -378,6 +381,7 @@ class App : ApplicationContext
         var words = new MenuItem("", (s, e) => ScreenText.Start());
         var cells = new MenuItem("", (s, e) => ScreenText.StartTable());
         var paste = new MenuItem("") { Enabled = false };
+        var undos = new MenuItem(Lang.T("Geri al"));
         var picker = new MenuItem(Lang.T("Renk seçici simgesi"), (s, e) =>
         {
             if (Picker.Shown) Picker.Close();
@@ -391,6 +395,7 @@ class App : ApplicationContext
             words,
             cells,
             pins,
+            undos,
             paste,
             new MenuItem(Lang.T("Hata kaydını aç"), (s, e) => Log.Open()),
             new MenuItem(Lang.T("Ayarlar"), (s, e) => Preferences.Open()) { DefaultItem = true },
@@ -412,12 +417,15 @@ class App : ApplicationContext
             picker.Checked = Picker.Shown;
             named();
             ListPins(pins);
+            ListUndos(undos);
         };
         ListPins(pins); // a submenu needs entries before it can open
+        ListUndos(undos);
         tray.DoubleClick += (s, e) => Preferences.Open();
         tray.Visible = true;
         Picker.Refresh();
         Images.Notify = outcome => menu.Dispatcher.BeginInvoke((Action)(() => Toast.Show(outcome)));
+        Job.Show = job => menu.Dispatcher.BeginInvoke((Action)(() => Hud.Add(job)));
         // A click on the menu chooses like releasing Alt does; the Alt that is still held then does nothing more.
         menu.Clicked += () =>
         {
@@ -437,6 +445,7 @@ class App : ApplicationContext
         tray.BalloonTipClicked += (s, e) => { if (saved != null) Toast.Reveal(saved); };
         menu.WarmUp();
         Images.Background(Target.WarmUp);
+        Images.Background(Images.WarmUp);
     }
 
     protected override void ExitThreadCore()
@@ -444,10 +453,25 @@ class App : ApplicationContext
         Native.UnhookWindowsHookEx(hook);
         Pinner.ReleaseAll(); // nothing stays stuck on top after the app has gone
         Recorder.Stop(true); // a running recording is finished, not lost
+        Job.ReleaseAll(); // a paused job is finished, not left waiting
         Shortcuts.Stop();
         Picker.Remove();
         tray.Dispose();
         base.ExitThreadCore();
+    }
+
+    // The tray submenu: the finished file operations that can still be taken back.
+    static void ListUndos(MenuItem undos)
+    {
+        undos.MenuItems.Clear();
+        foreach (var each in Job.Undoable())
+        {
+            var job = each;
+            string what = job.Title + (job.Result == null ? "" : " · " + job.Result.Text.Split('\n')[0]);
+            undos.MenuItems.Add(new MenuItem(job.Began.ToString("HH:mm") + "  " + what.Replace("&", "&&"), (s, e) => job.Undo()));
+        }
+        if (undos.MenuItems.Count == 0)
+            undos.MenuItems.Add(new MenuItem(Lang.T("Geri alınacak işlem yok")) { Enabled = false });
     }
 
     // The tray submenu: a click on a pinned window releases it.
