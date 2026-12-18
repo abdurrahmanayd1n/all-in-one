@@ -41,8 +41,13 @@ static class Ekran
         Log.Folder = Path.Combine(work, "kayit");
         Prefs.Store = @"Software\AllInOne-ekran"; // the runner's own settings never show
         Lang.English = false;
+        // Dates and numbers as a Turkish Windows shows them.
+        System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+        System.Threading.Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo("tr-TR");
 
-        string photos = Path.Combine(work, "Tatil fotoğrafları");
+        // A short, ordinary path for the preview's address bar.
+        string photos = Path.Combine(Path.GetPathRoot(work), "Fotoğraflar", "Tatil fotoğrafları");
+        if (Directory.Exists(photos)) Directory.Delete(photos, true);
         Directory.CreateDirectory(photos);
         var files = new List<string>();
         string[] names = { "Kapadokya gün doğumu.jpg", "Ege kıyısı.jpg", "Karadeniz yaylası.jpg", "Akşam göl.jpg" };
@@ -88,7 +93,12 @@ static class Ekran
         Take("sikistir", () => Window(new Editor(files.ToArray(), Mode.Compress).Window, "sikistir", 3500));
         Take("kirp", () => Window(new Editor(new[] { first }, Mode.Crop).Window, "kirp", 3000));
         Take("onizleme", () => Window(new Preview(new[] { first }).Window, "onizleme", 2500));
-        Take("adlandir", () => Window(new RenameWindow(files.ToArray()).Window, "adlandir", 2000));
+        Take("adlandir", () =>
+        {
+            var rename = new RenameWindow(files.ToArray());
+            ((System.Windows.Controls.TextBox)rename.Window.FindName("PatternBox")).Text = "Tatil {n} - {ad}";
+            Window(rename.Window, "adlandir", 2000);
+        });
         Take("ayarlar", () => Window(new Preferences().Window, "ayarlar", 2000));
 
         Take("islem-karti", () =>
@@ -153,6 +163,8 @@ static class Ekran
     // Shows a window the way the app does, waits for its entrance and content, then photographs it.
     static void Window(Wpf.Window window, string name, int wait)
     {
+        var screen = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+        FormsCursor.Position = new Point(screen.Right - 2, screen.Top + 2); // no tooltip, no hover
         Assets.Show(window);
         Wait(wait);
         Capture(Handle(window), name, 28);
