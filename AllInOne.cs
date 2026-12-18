@@ -1223,7 +1223,17 @@ static class Program
             using (var bundle = new Bundle(dir, "yarim")) packed(bundle);
             ok &= !File.Exists(Path.Combine(dir, "yarim.zip"));
 
-            if (Images.Ffmpeg != null)
+            // Reading WebP back needs Windows' own WebP codec, which Windows Server (the CI's) does not have.
+            bool webpReads;
+            try
+            {
+                System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(Convert.FromBase64String(
+                    "UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ9Y/+ByKi/wEA")), System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                webpReads = true;
+            }
+            catch (Exception) { webpReads = false; } // NotSupportedException, or a COMException from WIC
+            if (Images.Ffmpeg != null && webpReads)
             {
                 // WebP is written, read back, keeps transparency and stays WebP when scaled or compressed.
                 var webp = Images.ConvertTo(half, ".webp", never);
