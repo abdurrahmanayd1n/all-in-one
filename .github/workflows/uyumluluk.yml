@@ -97,3 +97,6 @@ jobs:
           $found = @(Get-Content "$env:TEMP\AllInOne-test.txt" -Encoding UTF8 -ErrorAction SilentlyContinue)
           $found
           "::error::" + (($found | Select-Object -Last 40) -join '%0A')
+          # A check of the main self-test, before the file report begins, is found by its line.
+          $found += @(.\.github\hata-satiri.ps1 | ForEach-Object { "$_" })
+          "::error::" + (($found | Select-Object -Last 40) -join '%0A')
