@@ -66,6 +66,18 @@ Dosyayı seç, Sol Alt'ı basılı tut, istediğin dilimin üzerinde tuşu bıra
 
 Görsel ve video işlemleri yeni dosya yazar; asıl dosyanın üzerine yazılmaz. Birden çok dosya seçersen işlem hepsine uygulanır.
 
+### Toplu video sıkıştırma
+
+Videoları seçip **Sıkıştır**'a bas, ya da saatin yanındaki simgeye sağ tıklayıp **Videoları sıkıştır…** ile farklı klasörlerden istediğin kadar video seç. Pencerede:
+
+- **Kalite** (Yüksek, Orta, Küçük) ya da **hedef boyut** (MB), istersen daha düşük **çözünürlük**.
+- **Biçim**: H.264 her cihazda açılır; H.265 aynı görüntüde belirgin biçimde daha küçük dosya yapar.
+- **Hız**: Hızlı, Dengeli ya da En küçük (en yavaş, en küçük dosya).
+- **Ekran kartıyla hızlandır**: NVIDIA (NVENC), Intel (Quick Sync) ya da AMD (AMF) kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler. Kart bir videoyu yapamazsa o video kendiliğinden işlemciyle sıkıştırılır.
+- **Kayıt yeri**: videonun yanına ya da seçtiğin bir klasöre. Asıl video hiç değişmez; aynı adda dosya varsa yenisi numaralı ad alır.
+
+Seçimlerin bir sonraki sefer için hatırlanır. Küçülmeyen video kaydedilmez.
+
 ## Dosya önizleme
 
 Dosya seç, **Alt+Space** bas: Dosya Gezgini görünümünde bir pencere açılır. Görsel, metin, PDF, Word belgesi, ZIP listesi, video ve ses içeriği görünür; klasör ve diğer dosyalar simgesiyle gösterilir. Hiçbir şey değiştirilmez. `Esc` ya da `Boşluk` kapatır, `← →` seçili diğer dosyaya geçer. Seçili dosya yoksa Alt+Space başka programlara kalır. Ayarlar'dan kapatılabilir.

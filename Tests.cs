@@ -605,6 +605,7 @@ static class Tests
         string joined = Video.Joining(new[] { "a", "b" }, new[] { film, silent }, "c.mp4");
         Expect(joined.Contains("anullsrc") && joined.Contains("concat=n=2:v=1:a=1[v][a]") && joined.Contains("[2:a:0]")
             && !Video.Joining(new[] { "a", "b" }, new[] { silent, silent }, "c.mp4").Contains("[a]"), "birlestirme komutu");
+        Compressions(film);
 
         if (!Video.Available) return;
         // Real files: a part is cut out, and two unlike videos, one of them silent, become one.
@@ -630,6 +631,95 @@ static class Tests
         var merge = new VideoWindow(new[] { a, b }, new VideoJob { Task = VideoTask.Merge }, false);
         Expect(merge.ReadJob() == null, "birlestirme penceresi");
         merge.Window.Close();
+        RealCompressions(dir, a);
+    }
+
+    // The compression's commands for every encoder, the choice of encoder and the remembered settings.
+    static void Compressions(VideoInfo film)
+    {
+        var listed = Encoders.Listed(" V....D libx264              libx264 H.264\r\n V..... h264_qsv             H.264 (Intel)\r\n"
+            + " A....D aac                  AAC\r\n V..... = Video\r\n V....D hevc_nvenc           NVIDIA NVENC hevc encoder\n");
+        Expect(listed.SetEquals(new[] { "libx264", "h264_qsv", "hevc_nvenc" }), "kodlayici listesi: " + string.Join(",", listed));
+        var usable = new[] { "h264_nvenc", "hevc_qsv", "libx264", "libx265" };
+        Expect(Encoders.Pick(VideoFormat.H265, true, usable) == "hevc_qsv" && Encoders.Pick(VideoFormat.H265, false, usable) == "libx265"
+            && Encoders.Pick(VideoFormat.H264, true, usable) == "h264_nvenc" && Encoders.Pick(VideoFormat.H265, true, new[] { "libx264" }) == "libx264"
+            && Encoders.Pick(VideoFormat.H264, true, new string[0]) == "libx264", "kodlayici secimi");
+        Expect(Encoders.IsHardware("h264_amf") && !Encoders.IsHardware("libx265") && Encoders.FormatOf("hevc_qsv") == VideoFormat.H265
+            && Encoders.FormatOf("h264_nvenc") == VideoFormat.H264 && Encoders.AtOnce("hevc_nvenc") == 2 && Encoders.AtOnce("libx264") == 1
+            && Encoders.Vendor("h264_qsv") == "Intel Quick Sync" && Encoders.Vendor("libx264") == "İşlemci", "kodlayici bilgileri");
+
+        Func<string, int, VideoJob> job = (encoder, target) => new VideoJob { Task = VideoTask.Compress, Encoder = encoder, TargetMb = target };
+        Func<string, int, int, string> command = (encoder, target, pass) => Video.Arguments(job(encoder, target), film, "a", "b", pass, "l");
+        string x264 = command("libx264", 0, 0), x265 = command("libx265", 0, 0), nvenc = command("hevc_nvenc", 0, 0);
+        string qsv = command("h264_qsv", 0, 0), amf = command("h264_amf", 0, 0);
+        Expect(x264.Contains("-c:v libx264 -preset medium") && x264.Contains(" -crf 28") && x264.Contains("yuv420p")
+            && !x264.Contains("hwaccel") && x264.Contains(" -c:a copy"), "x264 komutu: " + x264);
+        Expect(x265.Contains("-c:v libx265") && x265.Contains(" -crf 33") && x265.Contains("-tag:v hvc1"), "x265 komutu: " + x265);
+        Expect(nvenc.Contains("-hwaccel auto -i \"a\"") && nvenc.Contains("-preset p5 -tune hq") && nvenc.Contains("-rc vbr -cq 31 -b:v 0")
+            && nvenc.Contains("-pix_fmt nv12") && nvenc.Contains("hvc1"), "nvenc komutu: " + nvenc);
+        Expect(qsv.Contains("-c:v h264_qsv -preset medium") && qsv.Contains("-global_quality 29"), "qsv komutu: " + qsv);
+        Expect(amf.Contains("-quality balanced") && amf.Contains("-rc cqp -qp_i 30 -qp_p 30 -qp_b 32"), "amf komutu: " + amf);
+        // A size target: x264 in two passes, the others in one with a capped rate; AAC is then encoded to fit.
+        Expect(Video.TwoPasses(job("libx264", 5), "libx264") && !Video.TwoPasses(job("libx265", 5), "libx265")
+            && !Video.TwoPasses(job("h264_nvenc", 5), "h264_nvenc") && !Video.TwoPasses(job("libx264", 0), "libx264"), "iki gecis");
+        string aimed = command("hevc_nvenc", 5, 0), aimedSoft = command("libx265", 5, 0);
+        Expect(aimed.Contains("-rc vbr -b:v ") && !aimed.Contains("-pass") && aimed.Contains("-c:a aac") && !aimedSoft.Contains("-pass")
+            && aimedSoft.Contains("-maxrate") && command("h264_amf", 5, 0).Contains("-rc vbr_peak"), "hedef boyut komutu: " + aimed);
+        Expect(Video.Arguments(new VideoJob { Task = VideoTask.Compress, Speed = VideoSpeed.Fast }, film, "a", "b", 0, "l")
+            .Contains("libx264 -preset veryfast") && Encoders.Settings("libx265", VideoSpeed.Small).Contains("-preset medium"), "hiz ayari");
+        Expect(Video.AtOnce(job("h264_qsv", 0)) == 2 && Video.AtOnce(job("libx264", 0)) == 1
+            && Video.AtOnce(new VideoJob { Task = VideoTask.Gif, Encoder = "h264_qsv" }) == 1, "ayni anda");
+
+        // The choices of the window are kept for the next time; a folder that has gone is forgotten.
+        Video.Remember(new VideoJob { Format = VideoFormat.H265, Speed = VideoSpeed.Small, Hardware = false, Folder = Path.GetTempPath() });
+        var kept = Video.Compressing(23, 720);
+        Expect(kept.Format == VideoFormat.H265 && kept.Speed == VideoSpeed.Small && !kept.Hardware && kept.Folder == Path.GetTempPath()
+            && kept.Crf == 23 && kept.ShortSide == 720 && kept.Task == VideoTask.Compress, "hatirlanan ayarlar");
+        Video.Remember(new VideoJob { Folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) });
+        Expect(Video.Compressing(28, 0).Folder == null && Video.Compressing(28, 0).Hardware, "silinen klasor");
+        Video.Remember(new VideoJob());
+        Expect(Video.Patterns.StartsWith("*.mp4;*.mkv;") && Video.IsVideo(Path.Combine(Path.GetTempPath(), "yok.mp4")) == false,
+            "video turleri");
+    }
+
+    // Real compressions: into another folder, with H.265 when this FFmpeg has it, and with a card encoder that
+    // cannot work, which the processor then takes over.
+    static void RealCompressions(string dir, string clip)
+    {
+        string source = Path.Combine(dir, "buyuk ş.mp4"), elsewhere = Path.Combine(dir, "baska klasor");
+        Directory.CreateDirectory(elsewhere);
+        Ffmpeg("-f lavfi -i testsrc2=size=640x360:rate=30:duration=3 -f lavfi -i sine=duration=3 -c:v libx264 -crf 8 -c:a aac "
+            + "-shortest \"" + source + "\"");
+        long before = new FileInfo(source).Length;
+        var moved = Video.Run(new VideoJob { Task = VideoTask.Compress, Encoder = "libx264", Folder = elsewhere, Speed = VideoSpeed.Fast },
+            source, "kucuk", p => { }, () => false);
+        Expect(moved.File == Path.Combine(elsewhere, "kucuk.mp4") && moved.Bytes < before && File.Exists(source)
+            && new FileInfo(source).Length == before && Video.Probe(moved.File).AudioCodec == "aac", "baska klasore sikistirma");
+        // A name that is taken gets a number: nothing is overwritten.
+        var again = Video.Run(new VideoJob { Task = VideoTask.Compress, Encoder = "libx264", Folder = elsewhere, Speed = VideoSpeed.Fast },
+            source, "kucuk", p => { }, () => false);
+        Expect(again.File == Path.Combine(elsewhere, "kucuk (2).mp4"), "ayni ad: " + again.File);
+        var saved = Video.Run(new VideoJob { Task = VideoTask.Compress, Encoder = "h264_olmayan", Speed = VideoSpeed.Fast },
+            source, "yedek", p => { }, () => false);
+        Expect(saved.File != null && saved.Text.Contains("işlemciyle") && Video.Probe(saved.File).VideoCodec == "h264", "islemciye donus: "
+            + saved.Text);
+        if (Encoders.Working.Contains("libx265"))
+        {
+            var hevc = Video.Run(new VideoJob { Task = VideoTask.Compress, Encoder = "libx265", Format = VideoFormat.H265,
+                Speed = VideoSpeed.Fast, TargetMb = 1 }, source, "hevc", p => { }, () => false);
+            Expect(hevc.File == null && hevc.Text.Contains("altında") || hevc.File != null && Video.Probe(hevc.File).VideoCodec == "hevc",
+                "h265 sikistirma: " + hevc.Text);
+        }
+        Expect(!Directory.GetFiles(dir).Concat(Directory.GetFiles(elsewhere)).Any(f => Path.GetFileName(f).StartsWith("~aio-")),
+            "yarim dosya kalmadi");
+        // Two videos side by side, as with a graphics card, through the same batch as the window's.
+        var both = Images.Batch(new[] { source, clip }, (path, i) => Video.Run(new VideoJob { Task = VideoTask.Compress,
+            Encoder = "libx264", Folder = elsewhere, Speed = VideoSpeed.Fast, Crf = 35 }, path, "ikili" + i, p => { }, () => false),
+            null, () => false, 2);
+        Expect(both.Failed == 0 && File.Exists(Path.Combine(elsewhere, "ikili0.mp4")), "yan yana: " + both.Text);
+        var window = new VideoWindow(new[] { source, clip }, Video.Compressing(28, 0), false);
+        Expect(window.ReadJob() == null, "sikistirma penceresi");
+        window.Window.Close();
     }
 
     // The smallest honest PDF: blank pages and a correct table of where its parts begin.

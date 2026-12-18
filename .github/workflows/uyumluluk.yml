@@ -50,3 +50,48 @@ jobs:
           Stop-Process -Id $app.Id -Force
           if ($log.Count -eq 0) { throw 'Uygulama kayit yazmadi, baslamamis olabilir.' }
           if ($log -match 'HATA') { throw 'Hata kaydinda sorun var.' }
+  # The same self-test with FFmpeg installed, so the video tools encode real files. The runner has no graphics card:
+  # the card encoders must be found unusable and the processor must take over. Their options are checked against
+  # what this FFmpeg build knows, as a misspelt option would only show on a PC with that card.
+  video:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: FFmpeg kur
+        shell: powershell
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg kurulamadi.' }
+          # The real folder, not Chocolatey's launchers, so that stopping and pausing reach FFmpeg itself.
+          $bin = Split-Path (Get-ChildItem "$env:ProgramData\chocolatey\lib\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$bin\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+      - name: Kart kodlayicilarinin ayarlari bu FFmpeg'de var mi
+        shell: powershell
+        run: |
+          $want = [ordered]@{
+            'h264_nvenc' = '-preset', 'p2', 'p5', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq'
+            'hevc_nvenc' = '-preset', 'p2', 'p5', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq'
+            'h264_qsv' = '-preset', 'veryfast', 'medium', 'veryslow'
+            'hevc_qsv' = '-preset', 'veryfast', 'medium', 'veryslow'
+            'h264_amf' = '-quality', 'speed', 'balanced', 'quality', '-rc', 'cqp', 'vbr_peak', '-qp_i', '-qp_p', '-qp_b'
+            'hevc_amf' = '-quality', 'speed', 'balanced', 'quality', '-rc', 'cqp', 'vbr_peak', '-qp_i', '-qp_p'
+          }
+          $missing = @()
+          foreach ($encoder in $want.Keys) {
+            $help = (ffmpeg -hide_banner -h "encoder=$encoder" 2>&1) -join "`n"
+            if ($help -notmatch 'General capabilities') { $missing += "$encoder yok"; continue }
+            foreach ($word in $want[$encoder]) { if ($help -notmatch "(?m)^\s+$([regex]::Escape($word))\s") { $missing += "$encoder $word" } }
+            "$encoder tamam"
+          }
+          if ($missing) { "::error::Bilinmeyen ayarlar: $($missing -join ', ')"; exit 1 }
+      - name: Derle ve oz test
+        shell: powershell
+        run: .\kur.ps1 -Derle
+      - name: Basarisiz kontrolu goster
+        if: failure()
+        shell: powershell
+        run: |
+          $found = @(Get-Content "$env:TEMP\AllInOne-test.txt" -Encoding UTF8 -ErrorAction SilentlyContinue)
+          $found
+          "::error::" + (($found | Select-Object -Last 40) -join '%0A')
