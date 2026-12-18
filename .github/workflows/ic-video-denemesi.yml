@@ -1,0 +1,75 @@
+# Throwaway: only on the test branch. Downloads the videos named in the IC Holding audit from the site's own pages
+# (one request a second) and compresses them with Poclit's code. The videos stay on the runner and are not stored.
+name: IC video denemesi
+on:
+  push:
+    branches: ['deneme-ic-videolari']
+jobs:
+  dene:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: FFmpeg kur
+        shell: powershell
+        run: |
+          choco install ffmpeg -y --no-progress
+          $bin = Split-Path (Get-ChildItem "$env:ProgramData\chocolatey\lib\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          exit 0
+      - name: Videolari sitenin sayfalarindan bul ve indir
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $wanted = '1215.mp4', 'introbreadcrumb.mp4', 'hero-video-12.mp4', 'ic-hotels-ana-sayfa-banner-video.mp4', 'video5.mp4'
+          $pages = 'https://www.icholding.com.tr/', 'https://www.icholding.com.tr/hakkimizda/', 'https://www.icholding.com.tr/tarihce/',
+            'https://www.icholding.com.tr/kurucumuz/', 'https://www.icholding.com.tr/insaat/', 'https://www.icholding.com.tr/enerji/',
+            'https://www.icholding.com.tr/altyapi-yatirimlari-ve-isletme/', 'https://www.icholding.com.tr/gayrimenkul-yatirimlari/',
+            'https://www.icholding.com.tr/sanayi-ve-teknoloji/', 'https://www.icholding.com.tr/turizm-yeme-icme/',
+            'https://www.icholding.com.tr/ibrahim-cecen-vakfi/', 'https://www.icholding.com.tr/surdurulebilirlik-stratejimiz/',
+            'https://www.icholding.com.tr/kariyer/', 'https://www.icholding.com.tr/haberler/', 'https://www.icholding.com.tr/iletisim/',
+            'https://www.icholding.com.tr/yonetim-kurulu/', 'https://www.icholding.com.tr/surdurulebilirlik-raporlari/'
+          $found = @{}
+          foreach ($page in $pages) {
+            if ($found.Count -eq $wanted.Count) { break }
+            try { $html = (Invoke-WebRequest $page -UseBasicParsing -UserAgent 'Mozilla/5.0' -TimeoutSec 60).Content } catch { "okunamadi: $page"; continue }
+            foreach ($m in [regex]::Matches($html, 'https?:[^"''\s()]+?\.mp4')) {
+              $url = $m.Value -replace '\\/', '/'
+              $name = [IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+              if ($wanted -contains $name -and -not $found.ContainsKey($name)) { $found[$name] = $url; "$name <- $page" }
+            }
+            Start-Sleep -Seconds 1
+          }
+          New-Item -ItemType Directory -Force videolar | Out-Null
+          foreach ($name in $found.Keys) {
+            Invoke-WebRequest $found[$name] -UseBasicParsing -UserAgent 'Mozilla/5.0' -OutFile "videolar\$name" -TimeoutSec 600
+            "{0}: {1:N1} MB  {2}" -f $name, ((Get-Item "videolar\$name").Length / 1MB), $found[$name]
+            Start-Sleep -Seconds 1
+          }
+          $missing = $wanted | Where-Object { -not $found.ContainsKey($_) }
+          if ($missing) { "::warning::Bulunamadi: $($missing -join ', ')" }
+          exit 0
+      - name: Deneme programini derle
+        shell: powershell
+        run: |
+          $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+          & "$fw\csc.exe" /nologo /codepage:65001 /target:exe /optimize+ /out:deneme.exe "/lib:$fw\WPF" /r:WindowsBase.dll /r:PresentationCore.dll /r:System.Xaml.dll Video.cs VideoEncoders.cs .github\deneme\Deneme.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Derleme basarisiz.' }
+      - name: Sikistir ve olc
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $videos = @(Get-ChildItem videolar -Filter *.mp4 | Sort-Object Length | ForEach-Object { $_.FullName })
+          .\deneme.exe "$PWD\sonuc" @videos
+          $code = $LASTEXITCODE
+          Get-Content sonuc\rapor.md -Encoding UTF8 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          exit $code
+      - name: Kare karsilastirmalari
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kareler-ve-rapor
+          path: |
+            sonuc/*.png
+            sonuc/rapor.md
+          retention-days: 3
