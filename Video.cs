@@ -18,6 +18,11 @@ class VideoJob
     // Compress
     public int Crf = 28, TargetMb, ShortSide; // TargetMb 0: by quality; ShortSide 0: as it is
     public bool Mute;
+    public VideoFormat Format;
+    public VideoSpeed Speed = VideoSpeed.Balanced;
+    public bool Hardware = true; // the graphics card encodes when it can
+    public string Encoder; // chosen just before the work starts; null: x264 on the processor
+    public string Folder; // where the results go; null: next to each video
     // Gif
     public double Start, Length = 5; // seconds; Length 0: to the end
     public int Width = 480, Rate = 15; // Width 0: as it is
@@ -65,7 +70,32 @@ class VideoInfo
 static class Video
 {
     static readonly string[] Types = { ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg",
-        ".mts", ".m2ts", ".3gp" };
+        ".mts", ".m2ts", ".3gp", ".vob", ".ogv", ".f4v", ".asf", ".divx", ".mxf" };
+
+    // For a file dialog: *.mp4;*.mkv;…
+    public static string Patterns { get { return string.Join(";", Types.Select(t => "*" + t)); } }
+
+    // A compression with the choices made last time.
+    public static VideoJob Compressing(int crf, int shortSide)
+    {
+        string folder = Prefs.Text("VideoFolder", "");
+        return new VideoJob
+        {
+            Task = VideoTask.Compress, Crf = crf, ShortSide = shortSide,
+            Format = Prefs.Number("VideoFormat", 0) == 1 ? VideoFormat.H265 : VideoFormat.H264,
+            Speed = (VideoSpeed)Math.Max(0, Math.Min(2, Prefs.Number("VideoSpeed", 1))),
+            Hardware = Prefs.Number("VideoHardware", 1) != 0,
+            Folder = folder != "" && Directory.Exists(folder) ? folder : null
+        };
+    }
+
+    public static void Remember(VideoJob job)
+    {
+        Prefs.SetNumber("VideoFormat", (int)job.Format);
+        Prefs.SetNumber("VideoSpeed", (int)job.Speed);
+        Prefs.SetNumber("VideoHardware", job.Hardware ? 1 : 0);
+        Prefs.SetText("VideoFolder", job.Folder ?? "");
+    }
 
     public static readonly string Ffprobe = Images.Ffmpeg == null ? null
         : new[] { Path.Combine(Path.GetDirectoryName(Images.Ffmpeg), "ffprobe.exe") }.FirstOrDefault(File.Exists);
@@ -187,10 +217,20 @@ static class Video
                 + Math.Ceiling((50 + audio) * seconds / (8192 * 0.95)) + Lang.T(" MB gerekir."));
     }
 
-    // The FFmpeg arguments of one pass; pass 0 means a single pass.
-    public static string Arguments(VideoJob job, VideoInfo info, string input, string output, int pass, string log)
+    // Whether a size target is reached in two passes: x264 does them in any FFmpeg; the others aim in one.
+    public static bool TwoPasses(VideoJob job, string encoder)
     {
+        return job.Task == VideoTask.Compress && job.TargetMb > 0 && (encoder ?? "libx264") == "libx264";
+    }
+
+    // The FFmpeg arguments of one pass; pass 0 means a single pass. encoder: for a compression; null: the job's.
+    // cardDecodes: the card also reads the video; when FFmpeg cannot set that up it stops, so Run tries again without.
+    public static string Arguments(VideoJob job, VideoInfo info, string input, string output, int pass, string log,
+        string encoder = null, bool cardDecodes = true)
+    {
+        encoder = encoder ?? job.Encoder ?? "libx264";
         var a = new StringBuilder("-hide_banner -nostdin -v error -y -progress pipe:1 -nostats");
+        if (job.Task == VideoTask.Compress && Encoders.IsHardware(encoder) && cardDecodes) a.Append(" -hwaccel auto");
         if ((job.Task == VideoTask.Gif || job.Task == VideoTask.Trim) && job.Start > 0) a.Append(" -ss " + Number(job.Start));
         a.Append(" -i \"" + input + "\"");
         if (job.Task == VideoTask.Trim)
@@ -220,19 +260,24 @@ static class Video
             string n = job.ShortSide.ToString();
             string scale = job.ShortSide == 0 ? "scale=trunc(iw/2)*2:trunc(ih/2)*2"
                 : "scale=w='if(gt(iw,ih),-2,trunc(min(" + n + ",iw)/2)*2)':h='if(gt(iw,ih),trunc(min(" + n + ",ih)/2)*2,-2)'";
-            a.Append(" -map 0:V:0 -sn -c:v libx264 -preset medium -pix_fmt yuv420p -vf \"" + scale + "\"");
+            a.Append(" -map 0:V:0 -sn -map_metadata 0" + Encoders.Settings(encoder, job.Speed) + " -pix_fmt "
+                + Encoders.Pixels(encoder) + " -vf \"" + scale + "\"");
             bool sound = !job.Mute && info.AudioCodec != null;
             int picture = 0, audio = 128;
             if (job.TargetMb > 0)
             {
                 Rates(job.TargetMb, info.Seconds, sound, out picture, out audio);
                 // The cap holds the size: without it grainy video ran to four times the target.
-                a.Append(" -b:v " + picture + "k -maxrate " + picture + "k -bufsize " + 2 * picture + "k -pass " + pass
-                    + " -passlogfile \"" + log + "\"");
+                if (TwoPasses(job, encoder))
+                    a.Append(" -b:v " + picture + "k -maxrate " + picture + "k -bufsize " + 2 * picture + "k -pass " + pass
+                        + " -passlogfile \"" + log + "\"");
+                else a.Append(Encoders.Rate(encoder, picture));
             }
-            else a.Append(" -crf " + job.Crf);
+            else a.Append(Encoders.Constant(encoder, job.Crf));
             if (pass == 1) return a.Append(" -an -f null NUL").ToString(); // the first pass only measures
-            a.Append(sound ? " -map 0:a:0 -c:a aac -b:a " + audio + "k" : " -an");
+            // AAC sound is small already and is kept as it is, unless the size is aimed at.
+            a.Append(!sound ? " -an" : job.TargetMb == 0 && info.AudioCodec == "aac" ? " -map 0:a:0 -c:a copy"
+                : " -map 0:a:0 -c:a aac -b:a " + audio + "k");
             a.Append(" -movflags +faststart");
         }
         return a.Append(" \"" + output + "\"").ToString();
@@ -300,17 +345,47 @@ static class Video
         if (job.Task == VideoTask.Trim && job.End > 0 && job.End <= job.Start)
             throw new ArgumentException(Lang.T("Bitiş başlangıçtan sonra olmalı."));
 
-        string folder = Path.GetDirectoryName(input), id = Guid.NewGuid().ToString("N"), ext = job.ExtensionFor(input);
+        // A chosen folder is for the results only; the original is never moved or touched.
+        string folder = job.Folder ?? Path.GetDirectoryName(input), id = Guid.NewGuid().ToString("N"), ext = job.ExtensionFor(input);
+        if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(Lang.T("Kayıt klasörü bulunamadı: ") + folder);
         string temp = Path.Combine(folder, "~aio-" + id + ext), log = Path.Combine(Path.GetTempPath(), "AllInOne-" + id);
+        string encoder = job.Encoder ?? "libx264";
+        bool fellBack = false, cardDecodes = true;
         try
         {
             double span = Span(job, info);
-            if (targeted)
+            for (;;)
             {
-                Encode(Arguments(job, info, input, temp, 1, log), span, p => progress(p / 2), cancelled);
-                Encode(Arguments(job, info, input, temp, 2, log), span, p => progress(0.5 + p / 2), cancelled);
+                try
+                {
+                    if (TwoPasses(job, encoder))
+                    {
+                        Encode(Arguments(job, info, input, temp, 1, log, encoder), span, p => progress(p / 2), cancelled);
+                        Encode(Arguments(job, info, input, temp, 2, log, encoder), span, p => progress(0.5 + p / 2), cancelled);
+                    }
+                    else Encode(Arguments(job, info, input, temp, 0, log, encoder, cardDecodes), span, progress, cancelled);
+                    break;
+                }
+                catch (IOException e)
+                {
+                    // A card can refuse a video (too large, too many at once, an old driver). First the card only
+                    // encodes and the processor reads the video; if that fails too, the processor does it all.
+                    if (job.Task != VideoTask.Compress || !Encoders.IsHardware(encoder)) throw;
+                    if (cardDecodes)
+                    {
+                        Log.Info(encoder + " kartla okumadan yeniden: " + Path.GetFileName(input) + " · " + e.Message);
+                        cardDecodes = false;
+                    }
+                    else
+                    {
+                        Log.Info(encoder + " olmadı, işlemciyle yeniden: " + Path.GetFileName(input) + " · " + e.Message);
+                        encoder = Encoders.Pick(Encoders.FormatOf(encoder), false, Encoders.Working);
+                        fellBack = true;
+                    }
+                    File.Delete(temp);
+                    progress(0);
+                }
             }
-            else Encode(Arguments(job, info, input, temp, 0, log), span, progress, cancelled);
 
             long after = new FileInfo(temp).Length;
             if (after == 0) throw new IOException(Lang.T("FFmpeg boş dosya üretti."));
@@ -320,6 +395,8 @@ static class Video
             string text = Path.GetFileName(target) + "\n" + (job.Task == VideoTask.Compress
                 ? Images.Size(before) + " → " + Images.Size(after) + " · " + Images.Difference(before, after) : Images.Size(after));
             if (targeted && after > job.TargetMb * 1048576L) text += Lang.T(" · hedefi biraz aştı");
+            if (job.Task == VideoTask.Compress && (Encoders.IsHardware(encoder) || fellBack))
+                text += " · " + (fellBack ? Lang.T("ekran kartı yapamadı, işlemciyle") : Encoders.Vendor(encoder));
             return new Outcome { File = target, Bytes = after, Text = text };
         }
         finally
@@ -327,6 +404,12 @@ static class Video
             File.Delete(temp);
             foreach (string left in new[] { "-0.log", "-0.log.mbtree", "-0.log.temp", "-0.log.mbtree.temp" }) File.Delete(log + left);
         }
+    }
+
+    // How many videos of the job are encoded at the same time.
+    public static int AtOnce(VideoJob job)
+    {
+        return job.Task == VideoTask.Compress ? Encoders.AtOnce(job.Encoder) : 1;
     }
 
     // Videos made alike (same kind of file, picture and sound) are joined as they are; others are encoded anew.

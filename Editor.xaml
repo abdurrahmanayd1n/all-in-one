@@ -375,6 +375,15 @@
             <TextBlock Style="{StaticResource Label}" Text="Çözünürlük (kısa kenar)"/>
             <WrapPanel x:Name="VideoSizeChips" Margin="0,0,0,6"/>
             <CheckBox x:Name="VideoMute" Content="Sesi kaldır" Margin="0,0,0,14"/>
+            <TextBlock Style="{StaticResource Label}" Text="Biçim"/>
+            <WrapPanel x:Name="VideoFormatChips" Margin="0,0,0,6"/>
+            <TextBlock Style="{StaticResource Label}" Text="Hız"/>
+            <WrapPanel x:Name="VideoSpeedChips" Margin="0,0,0,6"/>
+            <CheckBox x:Name="VideoHardware" Content="Ekran kartıyla hızlandır" Margin="0,0,0,4"/>
+            <TextBlock x:Name="VideoEngine" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,14" Text="Ekran kartı aranıyor…"/>
+            <TextBlock Style="{StaticResource Label}" Text="Kayıt yeri"/>
+            <WrapPanel x:Name="VideoFolderChips" Margin="0,0,0,4"/>
+            <TextBlock x:Name="VideoFolder" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" Margin="0,0,0,14" Visibility="Collapsed"/>
           </StackPanel>
           <StackPanel x:Name="VideoGifPanel" Visibility="Collapsed">
             <Grid Margin="0,0,0,12">
