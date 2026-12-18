@@ -93,6 +93,27 @@ static class Ekran
         Take("sikistir", () => Window(new Editor(files.ToArray(), Mode.Compress).Window, "sikistir", 3500));
         Take("kirp", () => Window(new Editor(new[] { first }, Mode.Crop).Window, "kirp", 3000));
         Take("onizleme", () => Window(new Preview(new[] { first }).Window, "onizleme", 2500));
+        // Needs FFmpeg on the search path; without it the video tools are not in the app either.
+        if (Images.Ffmpeg != null)
+            Take("video-sikistir", () =>
+            {
+                string clips = Path.Combine(Path.GetPathRoot(work), "Videolar", "Tatil");
+                if (Directory.Exists(clips)) Directory.Delete(clips, true);
+                Directory.CreateDirectory(clips);
+                string[] titles = { "Kapadokya balonlar.mp4", "Ege tekne turu.mp4", "Yayla yürüyüşü.mp4" };
+                var videos = new List<string>();
+                for (int i = 0; i < titles.Length; i++)
+                {
+                    string clip = Path.Combine(clips, titles[i]);
+                    // A slow zoom over one of the pictures, as a short 1080p film.
+                    Run(Images.Ffmpeg, "-hide_banner -loglevel error -y -loop 1 -i \"" + files[i] + "\" -t 8 -r 30 " +
+                        "-vf \"scale=3840:-2,zoompan=z='1+0.0015*on':d=240:s=1920x1280:fps=30\" -c:v libx264 -preset veryfast " +
+                        "-crf 18 -pix_fmt yuv420p \"" + clip + "\"");
+                    videos.Add(clip);
+                }
+                Window(new VideoWindow(videos.ToArray(), Video.Compressing(28, 0), false).Window, "video-sikistir", 4000);
+            });
+
         Take("adlandir", () =>
         {
             var rename = new RenameWindow(files.ToArray());
@@ -170,6 +191,16 @@ static class Ekran
         Capture(Handle(window), name, 28);
         window.Close();
         Wait(300);
+    }
+
+    static void Run(string program, string arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(program, arguments) { UseShellExecute = false, CreateNoWindow = true };
+        using (var process = System.Diagnostics.Process.Start(start))
+        {
+            if (!process.WaitForExit(120000)) throw new TimeoutException(program);
+            if (process.ExitCode != 0) throw new InvalidOperationException(program + " çıkış kodu " + process.ExitCode);
+        }
     }
 
     static IntPtr Handle(Wpf.Window window)

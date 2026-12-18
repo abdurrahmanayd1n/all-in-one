@@ -19,6 +19,15 @@ jobs:
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Cozunurluk degismedi: $_" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      # For the video window, as on a PC where the user installed it.
+      - name: FFmpeg kur
+        shell: powershell
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg kurulamadi.' }
+          $bin = Split-Path (Get-ChildItem "$env:ProgramData\chocolatey\lib\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          exit 0
       # The same compiler call as kur.ps1, with the screenshot program as the entry point.
       - name: Derle
         shell: powershell

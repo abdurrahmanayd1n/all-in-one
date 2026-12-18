@@ -33,6 +33,7 @@
 - [Hemen başla](#hemen-başla)
 - [Radyal menü](#radyal-menü)
 - [Görsel araçları](#görsel-araçları)
+- [Toplu video sıkıştırma](#toplu-video-sıkıştırma)
 - [Duraklat, bitir, geri al](#duraklat-bitir-geri-al)
 - [Dosya önizleme](#dosya-önizleme)
 - [Toplu yeniden adlandırma](#toplu-yeniden-adlandırma)
@@ -79,7 +80,7 @@ Dosya Gezgini'nde ya da masaüstünde dosya seç, **Sol Alt**'ı basılı tut. M
 | Seçtiğin | Yapabildiklerin |
 | --- | --- |
 | Görsel | Format değiştir (JPG, PNG, WebP, BMP, TIFF, GIF), ölçeklendir, kırp, sıkıştır (akıllı kalite veya hedef boyut, önce/sonra karşılaştırma), metni al, hazır ayar |
-| Video | Sıkıştır, kes (hızlı ve kayıpsız ya da kare hassasiyetli), birkaç videoyu birleştir, GIF yap, sesi ayır (MP3, M4A, WAV) |
+| Video | Toplu sıkıştır (H.264 / H.265, ekran kartıyla), kes (hızlı ve kayıpsız ya da kare hassasiyetli), birkaç videoyu birleştir, GIF yap, sesi ayır (MP3, M4A, WAV) |
 | PDF | Sırasını seçip birleştir, seçtiğin sayfaları ya da her sayfayı ayrı dosya yap |
 | Klasör | Boyut dökümü, ZIP yap, içindekileri toplu adlandır, türe veya aya göre alt klasörlere ayır (geri alınabilir), aynı içerikli kopyaları bulup Geri Dönüşüm Kutusu'na at |
 | Her dosya | Yolu kopyala, terminal aç, toplu yeniden adlandır (geri alınabilir), "Kim kullanıyor?", doğrulama kodu (SHA-256, SHA-1, MD5) göster ve karşılaştır |
@@ -97,6 +98,20 @@ Her araç kendi penceresinde, sonucun canlı önizlemesiyle açılır. Birden ç
 
 **Hazır ayar** ile boyut, biçim ve sıkıştırmayı bir tarif olarak kaydedip menüden tek tıkla uygularsın.
 
+## Toplu video sıkıştırma
+
+Videoları seçip menüden **Sıkıştır**'ı aç ya da saatin yanındaki simgeye sağ tıklayıp **Videoları sıkıştır…** ile farklı klasörlerden istediğin kadar video seç. Bunun için [FFmpeg](https://ffmpeg.org) ayrıca kurulmalıdır (`winget install Gyan.FFmpeg`); uygulamayla gelmez.
+
+![Video sıkıştırma penceresi: kalite, biçim, hız, ekran kartı ve kayıt yeri seçenekleri](docs/ekran/video-sikistir.png)
+
+- **Kalite** (Yüksek, Orta, Küçük) ya da **hedef boyut** (MB), istersen daha düşük **çözünürlük**.
+- **Biçim:** H.264 her cihazda açılır; H.265 aynı görüntüde belirgin biçimde daha küçük dosya yapar.
+- **Hız:** Hızlı, Dengeli ya da En küçük (en yavaş, en küçük dosya).
+- **Ekran kartıyla hızlandır:** NVIDIA (NVENC), Intel (Quick Sync) ya da AMD (AMF) kodlayıcısı varsa onu kullanır ve iki videoyu aynı anda işler. Kart bir videoyu yapamazsa o video kendiliğinden işlemciyle sıkıştırılır.
+- **Kayıt yeri:** videonun yanı ya da seçtiğin bir klasör. Asıl video hiç değişmez; aynı adda dosya varsa yenisi numaralı ad alır.
+
+Seçimlerin bir sonraki sefer için hatırlanır. Küçülmeyen video kaydedilmez. Videoyu kesme, birleştirme, GIF yapma ve sesi ayırma da aynı pencere düzeninde açılır.
+
 ## Duraklat, bitir, geri al
 
 <img src="docs/ekran/islem-karti.png" align="right" width="300" alt="Ekranın altındaki işlem kartı: yüzde, kalan süre ve duraklat, bitir, geri al düğmeleri">
@@ -110,18 +125,6 @@ Tek tıkla başlayan her dosya işlemi ekranın altında küçük bir kart açar
 Kart iş bitince kendiliğinden kaybolur. Son işlemler saatin yanındaki simgenin **Geri al** menüsünden de geri alınabilir. Birden çok görsel, bilgisayarın çekirdek sayısına ve boş belleğine göre aynı anda işlenir.
 
 <br clear="right">
-
-### Toplu video sıkıştırma
-
-Videoları seçip **Sıkıştır**'a bas, ya da saatin yanındaki simgeye sağ tıklayıp **Videoları sıkıştır…** ile farklı klasörlerden istediğin kadar video seç. Pencerede:
-
-- **Kalite** (Yüksek, Orta, Küçük) ya da **hedef boyut** (MB), istersen daha düşük **çözünürlük**.
-- **Biçim**: H.264 her cihazda açılır; H.265 aynı görüntüde belirgin biçimde daha küçük dosya yapar.
-- **Hız**: Hızlı, Dengeli ya da En küçük (en yavaş, en küçük dosya).
-- **Ekran kartıyla hızlandır**: NVIDIA (NVENC), Intel (Quick Sync) ya da AMD (AMF) kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler. Kart bir videoyu yapamazsa o video kendiliğinden işlemciyle sıkıştırılır.
-- **Kayıt yeri**: videonun yanına ya da seçtiğin bir klasöre. Asıl video hiç değişmez; aynı adda dosya varsa yenisi numaralı ad alır.
-
-Seçimlerin bir sonraki sefer için hatırlanır. Küçülmeyen video kaydedilmez.
 
 ## Dosya önizleme
 
@@ -216,7 +219,7 @@ Kaynak, tek klasörde düz C# dosyalarıdır (C# 5, WinForms döngüsü + WPF pe
 | --- | --- |
 | `AllInOne.cs`, `Menu.cs` | Uygulamanın başlangıcı, Sol Alt kancası, seçili dosyaları bulma, radyal menü ve araç listesi |
 | `Images.cs`, `Editor.cs`, `Editor.xaml`, `Presets.cs` | Görsel araçları ve pencereleri |
-| `Video.cs`, `VideoWindow.cs` | FFmpeg ile video araçları |
+| `Video.cs`, `VideoWindow.cs`, `VideoEncoders.cs` | FFmpeg ile video araçları, ekran kartı kodlayıcılarını bulma |
 | `Pdf.cs`, `PdfWindow.cs` | PDF önizleme, birleştirme ve ayırma |
 | `Folders.cs`, `FileSheets.cs`, `Rename.cs`, `Locks.cs` | Klasör, kopya, doğrulama kodu, yeniden adlandırma, "Kim kullanıyor?" |
 | `Jobs.cs`, `Hud.cs` | Duraklatılabilir ve geri alınabilir işlemler, ekranın altındaki kart |
@@ -230,13 +233,13 @@ Kaynak, tek klasörde düz C# dosyalarıdır (C# 5, WinForms döngüsü + WPF pe
 
 GitHub Actions iş akışları (`.github/workflows`):
 
-- **Uyumluluk:** her gönderimde Windows Server 2022 ve en yeni Windows'ta derler, öz testi çalıştırır ve uygulamayı açıp hata yazmadan ayakta kaldığını doğrular.
+- **Uyumluluk:** her gönderimde Windows Server 2022 ve en yeni Windows'ta derler, öz testi çalıştırır ve uygulamayı açıp hata yazmadan ayakta kaldığını doğrular. Ayrı bir iş FFmpeg kurup video araçlarını gerçek dosyalarla dener.
 - **Sürüm:** `v1.3` gibi bir etiket gönderilince exe'yi derler, sınar ve sürüm olarak yayımlar. Etiket, `Version.cs` içindeki sürümle aynı olmalıdır; sürüm notu `.github/surum-notu.md` dosyasından alınır.
 - **Ekran:** bu sayfadaki ekran görüntülerini gerçek bir Windows masaüstünde, uygulamanın kendi pencerelerinden alır (`.github/ekran/Ekran.cs`). Yayımlanan exe'ye eklenmez.
 
 ## In English
 
-All In One is a small Windows tray app. Select files in File Explorer or on the desktop and hold **Left Alt**: a radial menu opens next to the pointer with tools for what you selected (convert, resize, crop and compress pictures; compress, trim and join videos, make GIFs; join or split PDFs; folder sizes, ZIP, duplicate finder, batch rename, checksums). **Alt+Space** previews the selected file, **Alt+S** takes screenshots, recordings, pinned snippets and scrolling captures, **Alt+Q** and **Alt+T** read text and tables from the screen. Every file operation shows a card that can pause it, finish it early or undo it. Originals are never overwritten and nothing leaves the computer. Choose English in **Settings → Language**.
+All In One is a small Windows tray app. Select files in File Explorer or on the desktop and hold **Left Alt**: a radial menu opens next to the pointer with tools for what you selected (convert, resize, crop and compress pictures; batch-compress videos to H.264 or H.265, on the graphics card when there is one, trim and join them, make GIFs; join or split PDFs; folder sizes, ZIP, duplicate finder, batch rename, checksums). **Alt+Space** previews the selected file, **Alt+S** takes screenshots, recordings, pinned snippets and scrolling captures, **Alt+Q** and **Alt+T** read text and tables from the screen. Every file operation shows a card that can pause it, finish it early or undo it. Originals are never overwritten and nothing leaves the computer. Choose English in **Settings → Language**.
 
 ## Lisans
 

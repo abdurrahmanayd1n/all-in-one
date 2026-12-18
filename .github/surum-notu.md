@@ -1,31 +1,27 @@
-**AllInOne.exe** dosyasını indir, kalıcı bir klasöre koy, çift tıkla. Saatin yanında simgesi görünür.
+**AllInOne.exe** dosyasını indir, kalıcı bir klasöre koy, çift tıkla. Saatin yanında simgesi görünür. Önceki sürümü kullanıyorsan, eski exe'yi kapatıp yenisini aynı yere koyman yeter.
 
 ### Bu sürümde
 
-**Ekran (`Alt+S`)**
-- Ekran görüntüsü: panoya kopyalanır ve `Resimler\All In One` klasörüne kaydedilir.
-- Ekran kaydı: bilgisayar sesi ve mikrofon ayrı ayrı açılır.
-- Görüntüyü ekrana sabitleme ve kayan (uzun sayfa) görüntü.
+**Toplu video sıkıştırma**
+- Farklı klasörlerden istediğin kadar video: saatin yanındaki simgeye sağ tıkla → **Videoları sıkıştır…**
+- **H.264** ya da daha küçük dosya için **H.265**; **Hızlı / Dengeli / En küçük** hız seçimi.
+- **Ekran kartıyla hızlandır:** NVIDIA, Intel ya da AMD kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler; kart yapamazsa işlemciye geçer.
+- **Kayıt yeri:** videonun yanı ya da seçtiğin bir klasör. Seçimler hatırlanır.
 
-**Dosyalar**
-- `Alt+Space`: seçili dosyanın Dosya Gezgini görünümünde önizlemesi (görsel, metin, PDF, Word, ZIP, video, ses).
-- Video kesme ve birleştirme.
-- PDF birleştirme, sayfa alma ve ayırma (qpdf gerekir).
-- Klasörde kopya dosya bulma ve türe ya da aya göre düzenleme (geri alınabilir).
-- Doğrulama kodu (SHA-256, SHA-1, MD5) gösterme ve karşılaştırma.
+**Radyal menü**
+- Fareyle seçim: sol tuşa bas, dilime doğru kaydır, bırak. Ortada bırakmak iptal eder.
+- Menü daha hızlı açılır; seçili dilim hafifçe dışa kayar.
 
-**Diğer**
-- `Alt+T`: tablo önce düzeltmen için açılır; CSV olarak da kaydedilir.
-- Kısayol tuşları Ayarlar'dan değiştirilir.
-- Arayüz Türkçe ve İngilizce.
-- **Windows 10** (22H2) desteği: bildirimler saatin yanındaki simgeden gelir.
-- Bazı Windows sürümlerinde görsel açılırken oluşan hata düzeltildi.
+**Duraklat, bitir, geri al**
+- Her dosya işlemi ekranın altında bir kart açar: ilerleme, kalan süre, duraklat, erken bitir, geri al.
+- Son işlemler saatin yanındaki simgenin **Geri al** menüsünden de geri alınır.
+- Birden çok görsel aynı anda işlenir; sonuçlar istenirse tek ZIP olarak kaydedilir.
 
 ### Bilmen gerekenler
 
 - Windows 11 ya da Windows 10 (22H2), 64 bit.
 - Sürüm henüz **imzalı değil**: "bilinmeyen yayıncı" uyarısı çıkabilir (**Ek bilgi → Yine de çalıştır**). **Akıllı Uygulama Denetimi** açık bilgisayarlar engeller. Ayrıntı: [Code signing policy](https://github.com/abdurrahmanayd1n/all-in-one#code-signing-policy).
-- Video araçları, ekran kaydı ve WebP için FFmpeg gerekir: `winget install Gyan.FFmpeg`
+- Video araçları, ekran kaydı ve WebP için FFmpeg ayrıca kurulmalı: `winget install Gyan.FFmpeg`
 - PDF araçları için qpdf gerekir: `winget install QPDF.QPDF`
+- Ekran kartıyla sıkıştırma, kartı olmayan test makinelerinde denendi ve işlemciye geçişi doğrulandı; gerçek bir NVIDIA, Intel ya da AMD kartta henüz denenmedi.
 - `Alt+S` bazı programlarda kullanılır (Outlook'ta gönder); Ayarlar'dan değiştirebilirsin.
-- Windows ile birlikte açılsın istersen: simgeye çift tıkla → Ayarlar.
