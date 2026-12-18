@@ -224,13 +224,13 @@ static class Video
     }
 
     // The FFmpeg arguments of one pass; pass 0 means a single pass. encoder: for a compression; null: the job's.
+    // cardDecodes: the card also reads the video; when FFmpeg cannot set that up it stops, so Run tries again without.
     public static string Arguments(VideoJob job, VideoInfo info, string input, string output, int pass, string log,
-        string encoder = null)
+        string encoder = null, bool cardDecodes = true)
     {
         encoder = encoder ?? job.Encoder ?? "libx264";
         var a = new StringBuilder("-hide_banner -nostdin -v error -y -progress pipe:1 -nostats");
-        // The card also decodes; when it cannot, FFmpeg falls back to the processor by itself.
-        if (job.Task == VideoTask.Compress && Encoders.IsHardware(encoder)) a.Append(" -hwaccel auto");
+        if (job.Task == VideoTask.Compress && Encoders.IsHardware(encoder) && cardDecodes) a.Append(" -hwaccel auto");
         if ((job.Task == VideoTask.Gif || job.Task == VideoTask.Trim) && job.Start > 0) a.Append(" -ss " + Number(job.Start));
         a.Append(" -i \"" + input + "\"");
         if (job.Task == VideoTask.Trim)
@@ -350,7 +350,7 @@ static class Video
         if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(Lang.T("Kayıt klasörü bulunamadı: ") + folder);
         string temp = Path.Combine(folder, "~aio-" + id + ext), log = Path.Combine(Path.GetTempPath(), "AllInOne-" + id);
         string encoder = job.Encoder ?? "libx264";
-        bool fellBack = false;
+        bool fellBack = false, cardDecodes = true;
         try
         {
             double span = Span(job, info);
@@ -363,16 +363,25 @@ static class Video
                         Encode(Arguments(job, info, input, temp, 1, log, encoder), span, p => progress(p / 2), cancelled);
                         Encode(Arguments(job, info, input, temp, 2, log, encoder), span, p => progress(0.5 + p / 2), cancelled);
                     }
-                    else Encode(Arguments(job, info, input, temp, 0, log, encoder), span, progress, cancelled);
+                    else Encode(Arguments(job, info, input, temp, 0, log, encoder, cardDecodes), span, progress, cancelled);
                     break;
                 }
                 catch (IOException e)
                 {
-                    // A card can refuse a video (too large, too many at once, an old driver): the processor does it.
+                    // A card can refuse a video (too large, too many at once, an old driver). First the card only
+                    // encodes and the processor reads the video; if that fails too, the processor does it all.
                     if (job.Task != VideoTask.Compress || !Encoders.IsHardware(encoder)) throw;
-                    Log.Info(encoder + " olmadı, işlemciyle yeniden: " + Path.GetFileName(input) + " · " + e.Message);
-                    encoder = Encoders.Pick(Encoders.FormatOf(encoder), false, Encoders.Working);
-                    fellBack = true;
+                    if (cardDecodes)
+                    {
+                        Log.Info(encoder + " kartla okumadan yeniden: " + Path.GetFileName(input) + " · " + e.Message);
+                        cardDecodes = false;
+                    }
+                    else
+                    {
+                        Log.Info(encoder + " olmadı, işlemciyle yeniden: " + Path.GetFileName(input) + " · " + e.Message);
+                        encoder = Encoders.Pick(Encoders.FormatOf(encoder), false, Encoders.Working);
+                        fellBack = true;
+                    }
                     File.Delete(temp);
                     progress(0);
                 }

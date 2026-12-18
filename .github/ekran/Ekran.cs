@@ -93,7 +93,7 @@ static class Ekran
         Take("sikistir", () => Window(new Editor(files.ToArray(), Mode.Compress).Window, "sikistir", 3500));
         Take("kirp", () => Window(new Editor(new[] { first }, Mode.Crop).Window, "kirp", 3000));
         Take("onizleme", () => Window(new Preview(new[] { first }).Window, "onizleme", 2500));
-        // Needs FFmpeg on the search path; without it the video tools are not in the app either.
+        // Needs FFmpeg on the search path; without it the video tools are not in the app either (as on a PC).
         if (Images.Ffmpeg != null)
             Take("video-sikistir", () =>
             {

@@ -630,8 +630,8 @@ static partial class Lang
         { "Klasör düzenleme", "Sorting a folder" },
         { "Kopya silme", "Deleting copies" },
         // Video compression: the graphics card, the format and where the videos go
-        { "En küçük", "Smallest" },
         { "Hız", "Speed" },
+        { "Yavaş", "Slow" },
         { "Kayıt yeri", "Save to" },
         { "İşlemci", "Processor" },
         { "Kayıt klasörü bulunamadı: ", "The folder to save to was not found: " },

@@ -4,8 +4,8 @@
 
 **Toplu video sıkıştırma**
 - Farklı klasörlerden istediğin kadar video: saatin yanındaki simgeye sağ tıkla → **Videoları sıkıştır…**
-- **H.264** ya da daha küçük dosya için **H.265**; **Hızlı / Dengeli / En küçük** hız seçimi.
-- **Ekran kartıyla hızlandır:** NVIDIA, Intel ya da AMD kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler; kart yapamazsa işlemciye geçer.
+- **H.264** ya da daha küçük dosya için **H.265**; **Hızlı / Dengeli / Yavaş** hız seçimi.
+- **Ekran kartıyla hızlandır:** NVIDIA, Intel ya da AMD kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler; kart videoyu okuyamazsa yalnız kodlamayı kartta yapar, o da olmazsa işlemciye geçer.
 - **Kayıt yeri:** videonun yanı ya da seçtiğin bir klasör. Seçimler hatırlanır.
 
 **Radyal menü**
