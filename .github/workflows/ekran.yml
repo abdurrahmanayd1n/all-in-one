@@ -1,0 +1,48 @@
+# Takes the README screenshots on a real Windows desktop and keeps them as an artifact named "ekran".
+# The pictures are checked by eye and then copied to docs/ekran by hand; the released exe is not touched.
+name: Ekran
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/ekran/**', '.github/workflows/ekran.yml']
+jobs:
+  ekran:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ekran cozunurlugu
+        shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { "Cozunurluk degismedi: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      # The same compiler call as kur.ps1, with the screenshot program as the entry point.
+      - name: Derle
+        shell: powershell
+        run: |
+          $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+          $meta = Join-Path $env:WINDIR 'System32\WinMetadata'
+          New-Item -ItemType Directory -Force bin | Out-Null
+          & "$fw\csc.exe" /nologo /codepage:65001 /target:winexe /optimize+ /main:Ekran /out:bin\Ekran.exe "/lib:$fw\WPF" `
+              /r:WindowsBase.dll /r:Microsoft.CSharp.dll /r:System.IO.Compression.dll `
+              /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll /r:WindowsFormsIntegration.dll `
+              "/win32icon:app.ico" "/resource:app.ico,app.ico" `
+              "/resource:Editor.xaml,Editor.xaml" "/resource:Preview.xaml,Preview.xaml" /r:System.Xml.dll `
+              "/r:$meta\Windows.UI.winmd" "/r:$meta\Windows.Data.winmd" "/r:$meta\Windows.Foundation.winmd" `
+              "/r:$meta\Windows.Media.winmd" "/r:$meta\Windows.Graphics.winmd" "/r:$meta\Windows.Globalization.winmd" "/r:$meta\Windows.Storage.winmd" "/r:$meta\Windows.Security.winmd" `
+              "/r:$fw\System.Runtime.dll" "/r:$fw\System.Runtime.WindowsRuntime.dll" "/r:$fw\System.Runtime.InteropServices.WindowsRuntime.dll" `
+              ((Get-ChildItem -Filter *.cs).FullName + (Resolve-Path .github\ekran\Ekran.cs).Path)
+          if ($LASTEXITCODE -ne 0) { throw 'Derleme basarisiz.' }
+      - name: Ekran goruntulerini al
+        shell: powershell
+        run: |
+          $p = Start-Process bin\Ekran.exe 'ekran' -PassThru
+          if (-not $p.WaitForExit(240000)) { Stop-Process -Id $p.Id -Force; 'Zaman asimi' }
+          Get-Content ekran\ekran.txt -Encoding UTF8 -ErrorAction SilentlyContinue
+          Get-ChildItem ekran
+          "cikis kodu: $($p.ExitCode)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran
+          path: ekran
