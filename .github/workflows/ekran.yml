@@ -1,10 +1,13 @@
-# Takes the README screenshots on a real Windows desktop and keeps them as an artifact named "ekran".
-# The pictures are checked by eye and then copied to docs/ekran by hand; the released exe is not touched.
+# Takes the README screenshots on a real Windows desktop. On a branch other than main they are committed to
+# docs/ekran of that branch, to be looked at in its pull request; they are also kept as the artifact "ekran".
+# The released exe is not touched.
 name: Ekran
 on:
   workflow_dispatch:
   push:
     paths: ['.github/ekran/**', '.github/workflows/ekran.yml']
+permissions:
+  contents: write
 jobs:
   ekran:
     runs-on: windows-latest
@@ -46,3 +49,17 @@ jobs:
         with:
           name: ekran
           path: ekran
+      - name: Goruntuleri dala ekle
+        if: github.ref_name != 'main'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force docs\ekran | Out-Null
+          Copy-Item ekran\*.png docs\ekran -Force
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/ekran
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { 'Degisiklik yok'; exit 0 }
+          git commit -m 'README ekran goruntuleri'
+          git push origin "HEAD:$env:GITHUB_REF_NAME"
+          exit $LASTEXITCODE

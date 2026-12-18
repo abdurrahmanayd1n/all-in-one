@@ -109,6 +109,7 @@ static class Ekran
             foreach (var hex in new[] { "#E4572E", "#F3A712", "#29335C", "#669BBC", "#A8C686", "#2E294E", "#F2F3F5" })
                 ColorStore.Add(ColorTranslator.FromHtml(hex));
             var history = new ColorHistory(middle);
+            Assets.Show(history.Window);
             Wait(1200);
             Capture(Handle(history.Window), "renkler", 28);
             history.Window.Close();
