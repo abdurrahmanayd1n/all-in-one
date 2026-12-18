@@ -93,7 +93,7 @@ static class Ekran
 
         Take("islem-karti", () =>
         {
-            Job.Show = job => Hud.Add(job);
+            Job.Show = shown => Hud.Add(shown);
             var job = Job.Begin(Lang.T("Sıkıştırma"), 12);
             for (int i = 0; i < 7; i++) job.Step();
             job.Part(0.4);
