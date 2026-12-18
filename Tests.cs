@@ -33,7 +33,7 @@ static class Tests
             // Each part is noted before it runs: after a crash the last note says where it happened.
             Note("tuslar"); Keys();
             Note("goruntu"); Capture(dir);
-            Note("video"); Videos(dir);
+            Note(Video.Available ? "video, FFmpeg ile; kodlayicilar: " + string.Join(",", Encoders.Working) : "video"); Videos(dir);
             Note("pdf"); Pdfs(dir);
             Note("tablo"); Tables();
             Note("onizleme"); Previews(dir);

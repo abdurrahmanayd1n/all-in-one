@@ -90,6 +90,13 @@ jobs:
       - name: Derle ve oz test
         shell: powershell
         run: .\kur.ps1 -Derle
+      - name: Video denemeleri FFmpeg ile calisti mi
+        shell: powershell
+        run: |
+          $report = @(Get-Content "$env:TEMP\AllInOne-test.txt" -Encoding UTF8)
+          $report
+          if (-not ($report -match 'FFmpeg ile')) { throw 'Oz test FFmpeg bulamadi; video denemeleri calismadi.' }
+          exit 0
       - name: Basarisiz kontrolu goster
         if: failure()
         shell: powershell
