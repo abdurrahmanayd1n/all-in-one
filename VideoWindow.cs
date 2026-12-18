@@ -111,6 +111,7 @@ class VideoWindow
         var mute = Get<CheckBox>("VideoMute");
         mute.IsChecked = Job.Mute;
         mute.Click += (s, e) => Job.Mute = mute.IsChecked == true;
+        SetUpEngine();
 
         var from = Get<TextBox>("GifStartBox");
         var length = Get<TextBox>("GifLengthBox");
@@ -127,6 +128,92 @@ class VideoWindow
             Job.AudioExt = value;
             Get<TextBlock>("Extension").Text = value;
         }, Choice("MP3", ".mp3"), Choice("M4A", ".m4a"), Choice("WAV", ".wav"));
+    }
+
+    // The compression's own choices: the kind of video, how hard to work, the graphics card and where to save.
+    void SetUpEngine()
+    {
+        if (Job.Task != VideoTask.Compress) return;
+        Chips("VideoFormatChips", "vf", Job.Format, value =>
+        {
+            Job.Format = value;
+            ShowEngine();
+        }, Choice(Lang.T("H.264 (her yerde açılır)"), VideoFormat.H264), Choice(Lang.T("H.265 (daha küçük)"), VideoFormat.H265));
+        Chips("VideoSpeedChips", "vp", Job.Speed, value => Job.Speed = value,
+            Choice(Lang.T("Hızlı"), VideoSpeed.Fast), Choice(Lang.T("Dengeli"), VideoSpeed.Balanced), Choice(Lang.T("En küçük"), VideoSpeed.Small));
+        var card = Get<CheckBox>("VideoHardware");
+        card.IsChecked = Job.Hardware;
+        card.Click += (s, e) =>
+        {
+            Job.Hardware = card.IsChecked == true;
+            ShowEngine();
+        };
+
+        var beside = new RadioButton { Content = Lang.T("Videonun yanına"), GroupName = "vd", IsChecked = Job.Folder == null };
+        var other = new RadioButton { Content = Lang.T("Başka klasör…"), GroupName = "vd", IsChecked = Job.Folder != null };
+        foreach (var chip in new[] { beside, other })
+        {
+            chip.SetResourceReference(FrameworkElement.StyleProperty, "Chip");
+            Get<WrapPanel>("VideoFolderChips").Children.Add(chip);
+        }
+        beside.Checked += (s, e) =>
+        {
+            Job.Folder = null;
+            ShowFolder();
+        };
+        // A click on the chosen chip asks again, so the folder can be changed.
+        other.Click += (s, e) =>
+        {
+            string picked = PickFolder();
+            if (picked != null) Job.Folder = picked;
+            if (Job.Folder == null) beside.IsChecked = true;
+            ShowFolder();
+        };
+        ShowFolder();
+        ShowEngine();
+        if (!Encoders.Known) Images.Background(() =>
+        {
+            if (Encoders.Working != null) Window.Dispatcher.BeginInvoke((Action)ShowEngine);
+        });
+    }
+
+    string PickFolder()
+    {
+        using (var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = Lang.T("Sıkıştırılan videolar nereye kaydedilsin?"), ShowNewFolderButton = true,
+            SelectedPath = Job.Folder ?? Path.GetDirectoryName(paths[0])
+        })
+        {
+            var owner = new System.Windows.Forms.NativeWindow();
+            owner.AssignHandle(new System.Windows.Interop.WindowInteropHelper(Window).Handle);
+            try { return dialog.ShowDialog(owner) == System.Windows.Forms.DialogResult.OK ? dialog.SelectedPath : null; }
+            finally { owner.ReleaseHandle(); }
+        }
+    }
+
+    void ShowFolder()
+    {
+        var shown = Get<TextBlock>("VideoFolder");
+        shown.Text = Job.Folder ?? "";
+        shown.ToolTip = Job.Folder;
+        shown.Visibility = Job.Folder == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    // Says who will encode: the card found, or the processor and why.
+    void ShowEngine()
+    {
+        var shown = Get<TextBlock>("VideoEngine");
+        if (!Encoders.Known)
+        {
+            shown.Text = Lang.T("Ekran kartı aranıyor…");
+            return;
+        }
+        string chosen = Encoders.Pick(Job.Format, Job.Hardware, Encoders.Working);
+        shown.Text = Encoders.IsHardware(chosen) ? Lang.T("Ekran kartı: ") + Encoders.Vendor(chosen)
+                + (Many ? Lang.T(" · aynı anda iki video") : "")
+            : Encoders.FormatOf(chosen) != Job.Format ? Lang.T("Bu FFmpeg H.265 yapamıyor; H.264 kullanılacak.")
+            : Job.Hardware ? Lang.T("Uygun ekran kartı bulunamadı; işlemci kullanılacak.") : Lang.T("İşlemci kullanılacak.");
     }
 
     void SetUpNaming()
@@ -270,21 +357,34 @@ class VideoWindow
         string name = Get<TextBox>("NameBox").Text, suffix = Get<TextBox>("SuffixBox").Text;
         bool use = Get<CheckBox>("UseSuffix").IsChecked == true;
         var job = Job;
+        if (job.Task == VideoTask.Compress) Video.Remember(job);
         var order = (string[])paths.Clone();
         int count = Many ? order.Length : 1;
+        // Several videos can be encoded at once, so the bar shows them together.
+        var parts = new double[count];
+        int last = -1;
         Func<int, Action<double>> report = i =>
         {
-            int shown = -1;
+            var card = global::Job.Current; // the worker's thread carries it; FFmpeg's reports arrive on others
             return p =>
             {
-                int percent = (int)(p * 100);
-                if (percent == shown) return;
-                shown = percent;
+                double whole;
+                int finished, percent;
+                lock (parts)
+                {
+                    parts[i] = p;
+                    whole = parts.Sum() / count;
+                    finished = parts.Count(v => v >= 1);
+                    percent = (int)(whole * 100);
+                    if (percent == last) return;
+                    last = percent;
+                }
+                if (card != null && Many) card.Measure(whole);
                 Window.Dispatcher.BeginInvoke((Action)(() =>
                 {
                     if (!running) return;
-                    bar.Value = (i + p) / count;
-                    status.Text = (Many ? (i + 1) + " / " + count + " · " : "") + Lang.Percent(percent);
+                    bar.Value = whole;
+                    status.Text = (Many ? finished + " / " + count + " · " : "") + Lang.Percent(percent);
                 }));
             };
         };
@@ -296,6 +396,8 @@ class VideoWindow
             string failure = null;
             try
             {
+                // The card is looked for once; a compression picks its encoder before the first video.
+                if (job.Task == VideoTask.Compress) job.Encoder = Encoders.Pick(job.Format, job.Hardware, Encoders.Working);
                 string title = Lang.T(job.Task == VideoTask.Compress ? "Video sıkıştırma" : job.Task == VideoTask.Gif ? "GIF yapma"
                     : job.Task == VideoTask.Audio ? "Sesi ayırma" : job.Task == VideoTask.Trim ? "Video kesme" : "Video birleştirme");
                 outcome = global::Job.Run(title, count,() => job.Task == VideoTask.Merge ? Video.Merge(order, name, report(0), () => cancel)
@@ -304,7 +406,7 @@ class VideoWindow
                     // A cancelled file is neither saved nor an error; the batch stops before the next one.
                     try { return one(path, i); }
                     catch (OperationCanceledException) { return null; }
-                }, null, () => cancel), () => cancel);
+                }, null, () => cancel, Video.AtOnce(job)), () => cancel);
             }
             catch (OperationCanceledException) { }
             catch (Exception e)

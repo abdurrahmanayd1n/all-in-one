@@ -54,6 +54,16 @@ static class Prefs
         Registry.SetValue(@"HKEY_CURRENT_USER\" + Store, name, value);
     }
 
+    public static string Text(string name, string fallback)
+    {
+        return Registry.GetValue(@"HKEY_CURRENT_USER\" + Store, name, fallback) as string ?? fallback;
+    }
+
+    public static void SetText(string name, string value)
+    {
+        Registry.SetValue(@"HKEY_CURRENT_USER\" + Store, name, value ?? "");
+    }
+
     // The colour picker's own icon next to the clock.
     public static bool ShowPicker
     {

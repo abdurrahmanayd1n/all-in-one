@@ -261,7 +261,7 @@ static class Tools
     {
         Func<string, string, VideoJob, Item> quick = (label, hint, job) =>
             new Item { Label = label, Hint = hint, Run = () => VideoWindow.Open(files, job, true) };
-        Func<int, int, VideoJob> shrink = (crf, side) => new VideoJob { Task = VideoTask.Compress, Crf = crf, ShortSide = side };
+        Func<int, int, VideoJob> shrink = Video.Compressing; // with the format, speed, card and folder chosen last
         Func<int, VideoJob> gif = seconds => new VideoJob { Task = VideoTask.Gif, Length = seconds };
         Func<string, VideoJob> sound = ext => new VideoJob { Task = VideoTask.Audio, AudioExt = ext };
         // One video is cut; several are joined.
@@ -382,6 +382,7 @@ class App : ApplicationContext
         var cells = new MenuItem("", (s, e) => ScreenText.StartTable());
         var paste = new MenuItem("") { Enabled = false };
         var undos = new MenuItem(Lang.T("Geri al"));
+        var videos = new MenuItem(Lang.T("Videoları sıkıştır…"), (s, e) => CompressVideos());
         var picker = new MenuItem(Lang.T("Renk seçici simgesi"), (s, e) =>
         {
             if (Picker.Shown) Picker.Close();
@@ -395,6 +396,7 @@ class App : ApplicationContext
             words,
             cells,
             pins,
+            videos,
             undos,
             paste,
             new MenuItem(Lang.T("Hata kaydını aç"), (s, e) => Log.Open()),
@@ -415,6 +417,7 @@ class App : ApplicationContext
         tray.ContextMenu.Popup += (s, e) =>
         {
             picker.Checked = Picker.Shown;
+            videos.Enabled = Video.Available;
             named();
             ListPins(pins);
             ListUndos(undos);
@@ -464,6 +467,19 @@ class App : ApplicationContext
         Picker.Remove();
         tray.Dispose();
         base.ExitThreadCore();
+    }
+
+    // Videos chosen in a file dialog, for when they are not at hand in Explorer: many at once, from any folders.
+    static void CompressVideos()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Multiselect = true, Title = Lang.T("Sıkıştırılacak videoları seç"),
+            Filter = Lang.T("Videolar") + "|" + Video.Patterns
+        };
+        if (dialog.ShowDialog() != true) return;
+        var files = dialog.FileNames.Where(Video.IsVideo).ToArray();
+        if (files.Length > 0) VideoWindow.Open(files, Video.Compressing(28, 0), false);
     }
 
     // The tray submenu: the finished file operations that can still be taken back.
@@ -1213,7 +1229,17 @@ static class Program
             using (var bundle = new Bundle(dir, "yarim")) packed(bundle);
             ok &= !File.Exists(Path.Combine(dir, "yarim.zip"));
 
-            if (Images.Ffmpeg != null)
+            // Reading WebP back needs Windows' own WebP codec, which Windows Server (the CI's) does not have.
+            bool webpReads;
+            try
+            {
+                System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(Convert.FromBase64String(
+                    "UklGRhwAAABXRUJQVlA4TA8AAAAvAUAAAAcQ9Y/+ByKi/wEA")), System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                webpReads = true;
+            }
+            catch (Exception) { webpReads = false; } // NotSupportedException, or a COMException from WIC
+            if (Images.Ffmpeg != null && webpReads)
             {
                 // WebP is written, read back, keeps transparency and stays WebP when scaled or compressed.
                 var webp = Images.ConvertTo(half, ".webp", never);
