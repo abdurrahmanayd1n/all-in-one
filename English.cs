@@ -15,6 +15,7 @@ static partial class Lang
         { "Ekrandan\nMetin", "Screen\nText" },
         { "Diğer", "More" },
         { "Dışa kaydır", "Move outwards" },
+        { "Bırakınca iptal", "Release to cancel" },
         { "Ayarları aç", "Open settings" },
         { "Hemen", "Now" },
         { "ZIP yap", "Make ZIP" },

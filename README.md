@@ -54,7 +54,7 @@ Kaldırmak için, klasörde:
 
 ## Radyal menü
 
-Dosyayı seç, Sol Alt'ı basılı tut, istediğin dilimin üzerinde tuşu bırak (ya da tıkla). Alt seçenekler için dışa doğru kaydır. `Esc` kapatır. Seçili dosya yoksa Alt her zamanki gibi çalışır.
+Dosyayı seç, Sol Alt'ı basılı tut, imleci istediğin dilime doğru kaydır ve tuşu bırak. Fareyle de olur: sol tuşa bas, dilime doğru kaydır, bırak. Alt seçenekler için dışa doğru kaydır. Ortada bırakırsan hiçbir şey seçilmez, `Esc` de kapatır. Seçili dosya yoksa Alt her zamanki gibi çalışır.
 
 | Seçtiğin | Yapabildiklerin |
 | --- | --- |

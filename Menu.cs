@@ -26,8 +26,11 @@ class RadialMenu : Window
     const double Side = 480, C = Side / 2;
     const double Dead = 56, Inner = 60, Outer = 148, Keep = 118, SubInner = 154, SubOuter = 220;
     const double SubStep = 28;
+    // How far the highlighted slice moves outwards, and how long the menu takes to appear.
+    const double Pop = 5;
+    const int FadeIn = 130, GrowIn = 150;
 
-    class Parts { public UIElement Marker; public ScaleTransform Zoom; }
+    class Parts { public UIElement Marker; public ScaleTransform Zoom; public TranslateTransform Shift; public double Angle; }
 
     // One ring: its labels and a single highlight that glides between them.
     class Ring
@@ -35,8 +38,9 @@ class RadialMenu : Window
         public readonly Canvas Layer = new Canvas();
         public readonly List<Parts> Segments = new List<Parts>();
         public readonly RotateTransform Turn = new RotateTransform(0, C, C);
+        public readonly TranslateTransform Push = new TranslateTransform(); // outwards, before the turn
         public System.Windows.Shapes.Path Pill;
-        public double Step;
+        public double Step, Base; // Base: the angle the highlight shape is drawn at, before it turns
     }
 
     readonly double scale;
@@ -50,6 +54,7 @@ class RadialMenu : Window
     Brush backdrop;
     string title, detail;
     int hover = -1, child = -1, token;
+    bool aimed; // the pointer has left the centre since the menu opened
     Drawing.Point middle;
 
     public event Action Clicked;
@@ -70,7 +75,13 @@ class RadialMenu : Window
         root.Children.Add(backing);
         root.Children.Add(host);
         Content = root;
-        MouseLeftButtonUp += (s, e) => { if (Clicked != null) Clicked(); };
+        // Press, slide towards a slice and let go: the capture brings the release here even outside the window.
+        MouseLeftButtonDown += (s, e) => CaptureMouse();
+        MouseLeftButtonUp += (s, e) =>
+        {
+            ReleaseMouseCapture();
+            if (Clicked != null) Clicked();
+        };
         var handle = new WindowInteropHelper(this).EnsureHandle(); // created early: first open is faster
         Native.SetWindowLong(handle, -20, Native.GetWindowLong(handle, -20) | 0x08000000 | 0x80); // NOACTIVATE | TOOLWINDOW
     }
@@ -106,6 +117,7 @@ class RadialMenu : Window
         title = name;
         detail = description;
         hover = child = -1;
+        aimed = false;
 
         int side = (int)(Side * scale);
         var area = Screen.FromPoint(at).Bounds;
@@ -122,7 +134,7 @@ class RadialMenu : Window
         zoom.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         zoom.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         root.Opacity = 0;
-        zoom.ScaleX = zoom.ScaleY = 0.9;
+        zoom.ScaleX = zoom.ScaleY = 0.92;
         Left = placed.X / scale;
         Top = placed.Y / scale;
         Show();
@@ -133,9 +145,9 @@ class RadialMenu : Window
         {
             if (mine != token) return;
             root.CacheMode = new BitmapCache(); // scale a bitmap instead of redrawing every shape per frame
-            Animate(root, OpacityProperty, 0, 1, 240);
-            Animate(zoom, ScaleTransform.ScaleXProperty, 0.9, 1, 340);
-            Animate(zoom, ScaleTransform.ScaleYProperty, 0.9, 1, 340, () => root.CacheMode = null);
+            Animate(root, OpacityProperty, 0, 1, FadeIn);
+            Animate(zoom, ScaleTransform.ScaleXProperty, 0.92, 1, GrowIn);
+            Animate(zoom, ScaleTransform.ScaleYProperty, 0.92, 1, GrowIn, () => root.CacheMode = null);
         });
     }
 
@@ -143,6 +155,7 @@ class RadialMenu : Window
     {
         if (!IsVisible) return;
         int mine = ++token;
+        ReleaseMouseCapture();
         root.CacheMode = new BitmapCache();
         Animate(zoom, ScaleTransform.ScaleXProperty, null, 0.95, 200);
         Animate(zoom, ScaleTransform.ScaleYProperty, null, 0.95, 200);
@@ -195,9 +208,11 @@ class RadialMenu : Window
             Move(sub, child, newChild);
             child = newChild;
         }
+        if (hover >= 0) aimed = true;
         var selected = Selected();
-        if (selected == null) Describe(title, detail);
-        else Describe(selected.Label.Replace("\n", " "), selected.Hint);
+        if (selected != null) Describe(selected.Label.Replace("\n", " "), selected.Hint);
+        else if (aimed) Describe(title, Lang.T("Bırakınca iptal")); // back in the centre after a slice was aimed at
+        else Describe(title, detail);
     }
 
     Item Selected()
@@ -212,6 +227,13 @@ class RadialMenu : Window
         Track();
         var selected = Selected();
         return selected == null ? null : selected.Run;
+    }
+
+    // True while the pointer rests in the centre, where letting go cancels.
+    public bool InCentre()
+    {
+        Track();
+        return hover < 0;
     }
 
     // The centre always says what releasing Alt would do.
@@ -246,7 +268,7 @@ class RadialMenu : Window
             var to = Polar(Outer - 14, edge);
             backing.Children.Add(new Line { X1 = from.X, Y1 = from.Y, X2 = to.X, Y2 = to.Y, Stroke = Solid(22, 255, 255, 255), StrokeThickness = 1 });
         }
-        main = NewRing(Rounded(Inner + 5, Outer - 5, -step / 2, step, 12, 2.5), step);
+        main = NewRing(Rounded(Inner + 5, Outer - 5, -step / 2, step, 12, 2.5), step, 0);
         for (int i = 0; i < items.Length; i++)
             main.Segments.Add(Segment(main.Layer, items[i], i * step, Outer, 104));
         host.Children.Add(main.Layer);
@@ -271,12 +293,15 @@ class RadialMenu : Window
         Place(main.Layer, holder, C - 50, C - 50);
     }
 
-    Ring NewRing(Geometry pill, double step)
+    Ring NewRing(Geometry pill, double step, double at)
     {
-        var ring = new Ring { Step = step };
+        var ring = new Ring { Step = step, Base = at };
         // A lighter pane of frosted glass. The shape turns, not the element, so its light keeps coming from above.
         var shape = pill.Clone();
-        shape.Transform = ring.Turn;
+        var moves = new TransformGroup();
+        moves.Children.Add(ring.Push);
+        moves.Children.Add(ring.Turn);
+        shape.Transform = moves;
         var frost = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         frost.GradientStops.Add(new GradientStop(Color.FromArgb(78, 255, 255, 255), 0));
         frost.GradientStops.Add(new GradientStop(Color.FromArgb(34, 255, 255, 255), 0.5));
@@ -296,7 +321,7 @@ class RadialMenu : Window
 
         var children = items[hover].Children;
         double parent = hover * 360.0 / items.Length, span = children.Length * SubStep, first = parent - span / 2 + SubStep / 2;
-        var ring = NewRing(Rounded(SubInner + 5, SubOuter - 5, first - SubStep / 2, SubStep, 10, 2.5), SubStep);
+        var ring = NewRing(Rounded(SubInner + 5, SubOuter - 5, first - SubStep / 2, SubStep, 10, 2.5), SubStep, first);
         ring.Layer.Children.Clear();
         Glass(ring.Layer, Rounded(SubInner, SubOuter, parent - span / 2, span, 16, 0));
         ring.Layer.Children.Add(ring.Pill);
@@ -350,11 +375,15 @@ class RadialMenu : Window
         label.LineHeight = 14.5;
         stack.Children.Add(label);
         var scaling = new ScaleTransform(1, 1, 42, 32);
-        var box = new Grid { Width = 84, Height = 64, RenderTransform = scaling };
+        var shift = new TranslateTransform();
+        var moves = new TransformGroup();
+        moves.Children.Add(scaling);
+        moves.Children.Add(shift);
+        var box = new Grid { Width = 84, Height = 64, RenderTransform = moves };
         box.Children.Add(stack);
         var at = Polar(labelRadius, angle);
         Place(on, box, at.X - 42, at.Y - 32);
-        return new Parts { Marker = marker, Zoom = scaling };
+        return new Parts { Marker = marker, Zoom = scaling, Shift = shift, Angle = angle };
     }
 
     // Glides the highlight the short way round; it only fades in or out when entering or leaving the ring.
@@ -365,8 +394,14 @@ class RadialMenu : Window
         if (to < 0)
         {
             Animate(ring.Pill, OpacityProperty, null, 0, 260);
+            Animate(ring.Push, TranslateTransform.XProperty, null, 0, 200);
+            Animate(ring.Push, TranslateTransform.YProperty, null, 0, 200);
             return;
         }
+        // Pushed out along the angle the shape is drawn at; the turn then carries it to the slice.
+        var away = Outward(ring.Base, Pop);
+        Animate(ring.Push, TranslateTransform.XProperty, null, away.X, 160);
+        Animate(ring.Push, TranslateTransform.YProperty, null, away.Y, 160);
         Emphasize(ring.Segments[to], true);
         double target = to * ring.Step;
         if (ring.Pill.Opacity < 0.05)
@@ -387,6 +422,16 @@ class RadialMenu : Window
         if (v.Marker != null) Animate(v.Marker, OpacityProperty, null, on ? 0 : 0.4, 200); // the open ring replaces the dot
         Animate(v.Zoom, ScaleTransform.ScaleXProperty, null, on ? 1.06 : 1, 240);
         Animate(v.Zoom, ScaleTransform.ScaleYProperty, null, on ? 1.06 : 1, 240);
+        var away = Outward(v.Angle, on ? Pop : 0);
+        Animate(v.Shift, TranslateTransform.XProperty, null, away.X, 200);
+        Animate(v.Shift, TranslateTransform.YProperty, null, away.Y, 200);
+    }
+
+    // Offset that moves something the given distance away from the centre, at an angle measured clockwise from the top.
+    public static Vector Outward(double degrees, double distance)
+    {
+        double a = degrees * Math.PI / 180;
+        return new Vector(distance * Math.Sin(a), -distance * Math.Cos(a));
     }
 
     static void AfterFirstFrames(Action action)
