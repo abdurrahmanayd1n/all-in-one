@@ -427,10 +427,16 @@ class App : ApplicationContext
         Images.Notify = outcome => menu.Dispatcher.BeginInvoke((Action)(() => Toast.Show(outcome)));
         Job.Show = job => menu.Dispatcher.BeginInvoke((Action)(() => Hud.Add(job)));
         // A click on the menu chooses like releasing Alt does; the Alt that is still held then does nothing more.
+        // Letting the mouse go in the centre cancels, as letting Alt go there does.
         menu.Clicked += () =>
         {
-            var action = state == State.Open ? menu.Choose() : null;
-            if (action == null) return;
+            if (state != State.Open) return;
+            var action = menu.Choose();
+            if (action == null)
+            {
+                if (menu.InCentre()) Cancel();
+                return;
+            }
             menu.Dismiss();
             state = State.Cancelled;
             Run(action);

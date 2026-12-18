@@ -31,6 +31,7 @@ static class Tests
         try
         {
             // Each part is noted before it runs: after a crash the last note says where it happened.
+            Note("radyal menu"); RadialChecks();
             Note("tuslar"); Keys();
             Note("goruntu"); Capture(dir);
             Note("video"); Videos(dir);
@@ -47,6 +48,38 @@ static class Tests
         }
         catch (Exception e) { Expect(false, e.ToString()); }
         return ok;
+    }
+
+    // Choosing by direction: every slice is found from its middle to just before its edges, near and far;
+    // the centre cancels; the highlighted slice moves straight away from the centre.
+    static void RadialChecks()
+    {
+        int c;
+        Func<double, double, double> X = (radius, degrees) => radius * Math.Sin(degrees * Math.PI / 180);
+        Func<double, double, double> Y = (radius, degrees) => -radius * Math.Cos(degrees * Math.PI / 180);
+        for (int n = 2; n <= 8; n++)
+        {
+            var counts = new int[n];
+            double step = 360.0 / n;
+            for (int i = 0; i < n; i++)
+                foreach (double radius in new[] { 60.0, 100, 400, 2000 })
+                    foreach (double off in new[] { 0, -step / 2 + 1, step / 2 - 1 })
+                    {
+                        double angle = i * step + off;
+                        int found = RadialMenu.Hit(X(radius, angle), Y(radius, angle), counts, -1, out c);
+                        Expect(found == i && c == -1, "radyal yon: " + n + " dilim, " + angle + " derece, " + radius + " uzaklik -> " + found);
+                    }
+            foreach (double radius in new[] { 0.0, 1, 30, 55.9 })
+                for (double angle = 0; angle < 360; angle += 45)
+                    Expect(RadialMenu.Hit(X(radius, angle), Y(radius, angle), counts, -1, out c) == -1 && c == -1,
+                        "radyal merkez iptal: " + n + " dilim, " + radius + " uzaklik");
+        }
+        // The centre cancels even while an item's outer ring is open.
+        Expect(RadialMenu.Hit(10, -10, new[] { 4, 4, 0 }, 0, out c) == -1 && c == -1, "radyal merkez iptal, acik halka");
+        Func<System.Windows.Vector, double, double, bool> near = (v, x, y) => Math.Abs(v.X - x) < 1e-9 && Math.Abs(v.Y - y) < 1e-9;
+        Expect(near(RadialMenu.Outward(0, 5), 0, -5) && near(RadialMenu.Outward(90, 5), 5, 0)
+            && near(RadialMenu.Outward(180, 5), 0, 5) && near(RadialMenu.Outward(270, 5), -5, 0)
+            && near(RadialMenu.Outward(123, 0), 0, 0) && Math.Abs(RadialMenu.Outward(37, 5).Length - 5) < 1e-9, "radyal disari kayma");
     }
 
     static void Note(string part)

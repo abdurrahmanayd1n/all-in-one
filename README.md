@@ -71,8 +71,9 @@
 
 Dosya Gezgini'nde ya da masaüstünde dosya seç, **Sol Alt**'ı basılı tut. Menü imlecin yanında açılır; ne seçtiğine göre araçlar değişir.
 
-- İstediğin dilimin üzerinde Alt'ı bırak ya da tıkla. Alt seçenekler için dışa doğru kaydır.
-- Ortada bırakırsan menü bir şey yapmadan kapanır; `Esc` de kapatır.
+- İmleci istediğin dilime doğru kaydır ve Alt'ı bırak. Alt seçenekler için dışa doğru kaydır.
+- Fareyle de olur: sol tuşa bas, dilime doğru kaydır, bırak (pencerenin dışında bırakman da sayılır).
+- Ortada bırakırsan hiçbir şey seçilmez; `Esc` de kapatır.
 - Seçili dosya yoksa Alt her zamanki gibi çalışır.
 
 | Seçtiğin | Yapabildiklerin |
