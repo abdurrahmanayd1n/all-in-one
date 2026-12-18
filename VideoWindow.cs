@@ -140,7 +140,7 @@ class VideoWindow
             ShowEngine();
         }, Choice(Lang.T("H.264 (her yerde açılır)"), VideoFormat.H264), Choice(Lang.T("H.265 (daha küçük)"), VideoFormat.H265));
         Chips("VideoSpeedChips", "vp", Job.Speed, value => Job.Speed = value,
-            Choice(Lang.T("Hızlı"), VideoSpeed.Fast), Choice(Lang.T("Dengeli"), VideoSpeed.Balanced), Choice(Lang.T("En küçük"), VideoSpeed.Small));
+            Choice(Lang.T("Hızlı"), VideoSpeed.Fast), Choice(Lang.T("Dengeli"), VideoSpeed.Balanced), Choice(Lang.T("Yavaş"), VideoSpeed.Slow));
         var card = Get<CheckBox>("VideoHardware");
         card.IsChecked = Job.Hardware;
         card.Click += (s, e) =>

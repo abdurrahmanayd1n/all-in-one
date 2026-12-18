@@ -9,7 +9,7 @@ using System.Text;
 
 enum VideoFormat { H264, H265 }
 
-enum VideoSpeed { Fast, Balanced, Small } // Small: slowest, the smallest file for the quality
+enum VideoSpeed { Fast, Balanced, Slow } // Slow: a little better and smaller for the same quality setting, much slower
 
 static class Encoders
 {

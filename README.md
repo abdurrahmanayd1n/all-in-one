@@ -72,8 +72,8 @@ Videoları seçip **Sıkıştır**'a bas, ya da saatin yanındaki simgeye sağ t
 
 - **Kalite** (Yüksek, Orta, Küçük) ya da **hedef boyut** (MB), istersen daha düşük **çözünürlük**.
 - **Biçim**: H.264 her cihazda açılır; H.265 aynı görüntüde belirgin biçimde daha küçük dosya yapar.
-- **Hız**: Hızlı, Dengeli ya da En küçük (en yavaş, en küçük dosya).
-- **Ekran kartıyla hızlandır**: NVIDIA (NVENC), Intel (Quick Sync) ya da AMD (AMF) kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler. Kart bir videoyu yapamazsa o video kendiliğinden işlemciyle sıkıştırılır.
+- **Hız**: Hızlı, Dengeli ya da Yavaş. Hızlı çok daha çabuk biter ve dosyayı biraz daha küçültür ama görüntüyü biraz daha bozar; Yavaş aynı ayarda görüntüyü azıcık iyileştirir, uzun sürer.
+- **Ekran kartıyla hızlandır**: NVIDIA (NVENC), Intel (Quick Sync) ya da AMD (AMF) kodlayıcısı varsa onu kullanır, iki videoyu aynı anda işler. Kart videoyu okuyamazsa yalnız kodlamayı yapar; o da olmazsa video kendiliğinden işlemciyle sıkıştırılır.
 - **Kayıt yeri**: videonun yanına ya da seçtiğin bir klasöre. Asıl video hiç değişmez; aynı adda dosya varsa yenisi numaralı ad alır.
 
 Seçimlerin bir sonraki sefer için hatırlanır. Küçülmeyen video kaydedilmez.

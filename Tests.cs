@@ -657,6 +657,9 @@ static class Tests
         Expect(x265.Contains("-c:v libx265") && x265.Contains(" -crf 33") && x265.Contains("-tag:v hvc1"), "x265 komutu: " + x265);
         Expect(nvenc.Contains("-hwaccel auto -i \"a\"") && nvenc.Contains("-preset p5 -tune hq") && nvenc.Contains("-rc vbr -cq 31 -b:v 0")
             && nvenc.Contains("-pix_fmt nv12") && nvenc.Contains("hvc1"), "nvenc komutu: " + nvenc);
+        // When the card cannot read the video, it still encodes, and the processor reads.
+        string cardOnly = Video.Arguments(job("hevc_nvenc", 0), film, "a", "b", 0, "l", "hevc_nvenc", false);
+        Expect(!cardOnly.Contains("hwaccel") && cardOnly.Contains("-c:v hevc_nvenc"), "kart yalniz kodlar: " + cardOnly);
         Expect(qsv.Contains("-c:v h264_qsv -preset medium") && qsv.Contains("-global_quality 29"), "qsv komutu: " + qsv);
         Expect(amf.Contains("-quality balanced") && amf.Contains("-rc cqp -qp_i 30 -qp_p 30 -qp_b 32"), "amf komutu: " + amf);
         // A size target: x264 in two passes, the others in one with a capped rate; AAC is then encoded to fit.
@@ -666,14 +669,14 @@ static class Tests
         Expect(aimed.Contains("-rc vbr -b:v ") && !aimed.Contains("-pass") && aimed.Contains("-c:a aac") && !aimedSoft.Contains("-pass")
             && aimedSoft.Contains("-maxrate") && command("h264_amf", 5, 0).Contains("-rc vbr_peak"), "hedef boyut komutu: " + aimed);
         Expect(Video.Arguments(new VideoJob { Task = VideoTask.Compress, Speed = VideoSpeed.Fast }, film, "a", "b", 0, "l")
-            .Contains("libx264 -preset veryfast") && Encoders.Settings("libx265", VideoSpeed.Small).Contains("-preset medium"), "hiz ayari");
+            .Contains("libx264 -preset veryfast") && Encoders.Settings("libx265", VideoSpeed.Slow).Contains("-preset medium"), "hiz ayari");
         Expect(Video.AtOnce(job("h264_qsv", 0)) == 2 && Video.AtOnce(job("libx264", 0)) == 1
             && Video.AtOnce(new VideoJob { Task = VideoTask.Gif, Encoder = "h264_qsv" }) == 1, "ayni anda");
 
         // The choices of the window are kept for the next time; a folder that has gone is forgotten.
-        Video.Remember(new VideoJob { Format = VideoFormat.H265, Speed = VideoSpeed.Small, Hardware = false, Folder = Path.GetTempPath() });
+        Video.Remember(new VideoJob { Format = VideoFormat.H265, Speed = VideoSpeed.Slow, Hardware = false, Folder = Path.GetTempPath() });
         var kept = Video.Compressing(23, 720);
-        Expect(kept.Format == VideoFormat.H265 && kept.Speed == VideoSpeed.Small && !kept.Hardware && kept.Folder == Path.GetTempPath()
+        Expect(kept.Format == VideoFormat.H265 && kept.Speed == VideoSpeed.Slow && !kept.Hardware && kept.Folder == Path.GetTempPath()
             && kept.Crf == 23 && kept.ShortSide == 720 && kept.Task == VideoTask.Compress, "hatirlanan ayarlar");
         Video.Remember(new VideoJob { Folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")) });
         Expect(Video.Compressing(28, 0).Folder == null && Video.Compressing(28, 0).Hardware, "silinen klasor");
